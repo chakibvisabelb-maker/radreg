@@ -16,7 +16,10 @@ export async function api<T = any>(path: string, options: { method?: string; bod
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && path !== "/auth/login" && path !== "/auth/me") window.dispatchEvent(new Event("radreg:signed-out"));
-    throw new ApiError(res.status, data.error ?? `Request failed (${res.status}).`);
+    // No JSON error body on a 5xx means the dev proxy could not reach the API at all.
+    const fallback =
+      res.status >= 500 ? "Cannot reach the RadReg server. Check that the API is running (npm run dev)." : `Request failed (${res.status}).`;
+    throw new ApiError(res.status, data.error ?? fallback);
   }
   return data as T;
 }
