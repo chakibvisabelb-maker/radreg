@@ -1,0 +1,66 @@
+import type { NextFunction, Request, Response } from "express";
+import jwt from "jsonwebtoken";
+import { can, type Permission, type Role } from "@radreg/shared";
+import { pool } from "./db";
+
+const SECRET = process.env.JWT_SECRET || "dev-only-change-me";
+export const COOKIE = "radreg_session";
+const TTL_SECONDS = 8 * 60 * 60;
+
+export interface SessionUser {
+  id: string;
+  email: string;
+  full_name: string;
+  role: Role;
+}
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface Request {
+      user?: SessionUser;
+    }
+  }
+}
+
+export function issueSession(res: Response, userId: string) {
+  const token = jwt.sign({ sub: userId }, SECRET, { expiresIn: TTL_SECONDS });
+  res.cookie(COOKIE, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    maxAge: TTL_SECONDS * 1000,
+  });
+}
+
+/** Loads the user from the database on every request, so deactivation and role changes apply immediately. */
+export async function authenticate(req: Request, _res: Response, next: NextFunction) {
+  const token = req.cookies?.[COOKIE];
+  if (!token) return next();
+  try {
+    const payload = jwt.verify(token, SECRET) as { sub: string };
+    const { rows } = await pool.query(
+      "select id, email, full_name, role from users where id = $1 and active",
+      [payload.sub],
+    );
+    if (rows[0]) req.user = rows[0];
+  } catch {
+    // invalid or expired token: treated as anonymous
+  }
+  next();
+}
+
+export function requireUser(req: Request, res: Response, next: NextFunction) {
+  if (!req.user) return res.status(401).json({ error: "Please sign in." });
+  next();
+}
+
+export function requirePermission(permission: Permission) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.user) return res.status(401).json({ error: "Please sign in." });
+    if (!can(req.user.role, permission)) {
+      return res.status(403).json({ error: "Your role does not allow this action." });
+    }
+    next();
+  };
+}

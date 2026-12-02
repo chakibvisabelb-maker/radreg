@@ -1,0 +1,17 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --color-brand-50: #eef6f6;
+  --color-brand-100: #d5eaea;
+  --color-brand-600: #1f6f74;
+  --color-brand-700: #185a5e;
+  --color-brand-800: #134649;
+  --color-brand-900: #0e3537;
+}
+
+html, body, #root { height: 100%; }
+body { @apply bg-slate-50 text-slate-800 antialiased; font-feature-settings: "tnum" 1; }
+
+/* Reference numbers (FAC-0001, AUTH-2026-0003) must never break across lines. */
+.font-mono { white-space: nowrap; }

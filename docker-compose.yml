@@ -1,0 +1,18 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: radreg
+      POSTGRES_PASSWORD: radreg
+      POSTGRES_DB: radreg
+    ports:
+      - "5544:5432"
+    volumes:
+      - radreg-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U radreg"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+volumes:
+  radreg-db:
