@@ -11,7 +11,7 @@ export const certificatesRouter = Router();
 export const verifyRouter = Router();
 
 /** Base URL printed in QR codes. Set PUBLIC_BASE_URL to the address people outside will use. */
-const baseUrl = () => (process.env.PUBLIC_BASE_URL || "http://localhost:5173").replace(/\/$/, "");
+const baseUrl = () => (process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || "http://localhost:5173").replace(/\/$/, "");
 export const verifyUrl = (code: string) => `${baseUrl()}/verify/${code}`;
 
 const fmt = (d: string | null) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric", timeZone: "UTC" }) : "—");

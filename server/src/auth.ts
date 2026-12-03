@@ -4,6 +4,9 @@ import { can, type Permission } from "@radreg/shared";
 import { pool } from "./db";
 
 const SECRET = process.env.JWT_SECRET || "dev-only-change-me";
+if (process.env.NODE_ENV === "production" && (SECRET === "dev-only-change-me" || SECRET.length < 32)) {
+  throw new Error("Set JWT_SECRET to a random value of at least 32 characters in production.");
+}
 export const COOKIE = "radreg_session";
 const TTL_SECONDS = 8 * 60 * 60;
 

@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import cookieParser from "cookie-parser";
 import express from "express";
 import { authenticate } from "./auth";
@@ -18,7 +21,8 @@ import { dosesRouter, workersRouter } from "./routes/workers";
 
 export function createApp() {
   const app = express();
-  app.set("trust proxy", "loopback");
+  // Behind a hosting provider's proxy (production) trust one hop, so secure cookies and client IPs work.
+  app.set("trust proxy", process.env.NODE_ENV === "production" ? 1 : "loopback");
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
   app.use(authenticate);
@@ -46,6 +50,13 @@ export function createApp() {
   app.use("/api/dashboard", dashboardRouter);
   app.use("/api/audit", auditRouter);
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
+
+  // In production the API also serves the built web app (one service, one address).
+  const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web/dist");
+  if (existsSync(webDist)) {
+    app.use(express.static(webDist, { index: false, maxAge: "1h" }));
+    app.get("*", (_req, res) => res.sendFile(path.join(webDist, "index.html")));
+  }
   app.use(errorHandler);
   return app;
 }

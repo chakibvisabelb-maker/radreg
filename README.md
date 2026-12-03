@@ -95,6 +95,11 @@ Other commands:
 | `npm run db:reset` | Drop everything, re-migrate, re-seed |
 | `npm run db:down` | Stop Postgres (data is kept in a Docker volume) |
 
+## Put it online
+
+See [docs/deploy.md](docs/deploy.md): a Render Blueprint (`render.yaml`) deploys the app and a Postgres database
+from this repository, with generated secrets and a non-public password for the demo accounts.
+
 ## Project layout
 
 ```

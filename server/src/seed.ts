@@ -6,6 +6,8 @@ import { KIND_PREFIX, type SourceKind } from "@radreg/shared";
 import { nextRef, pool, tx } from "./db";
 
 export const DEMO_PASSWORD = "radreg-demo-2026";
+// On a shared or public server, SEED_PASSWORD replaces the published demo password for every seeded account.
+const PASSWORD = process.env.SEED_PASSWORD || DEMO_PASSWORD;
 
 const day = (offset: number) => {
   const d = new Date();
@@ -29,9 +31,12 @@ async function main() {
     await pool.end();
     return;
   }
+  if (process.env.NODE_ENV === "production" && (!process.env.SEED_PASSWORD || process.env.SEED_PASSWORD.length < 12)) {
+    throw new Error("Set SEED_PASSWORD (at least 12 characters) before seeding a production database.");
+  }
 
   await tx(async (db) => {
-    const hash = await bcrypt.hash(DEMO_PASSWORD, 10);
+    const hash = await bcrypt.hash(PASSWORD, 10);
     let idn = 0;
     const mk = (email: string, full_name: string, role: string) =>
       insert(db, "users", { email, full_name, role, password_hash: hash, national_id: `2900000000${++idn}` });
@@ -226,7 +231,11 @@ async function main() {
       [admin.id, "seed-script", JSON.stringify({ note: "Demo data loaded" })],
     );
   });
-  console.log(`Seeded demo data. Sign in as admin@radreg.test (and the other *@radreg.test users) with password: ${DEMO_PASSWORD}`);
+  console.log(
+    process.env.SEED_PASSWORD
+      ? "Seeded demo data. Sign in as admin@radreg.test (and the other *@radreg.test users) with the SEED_PASSWORD value."
+      : `Seeded demo data. Sign in as admin@radreg.test (and the other *@radreg.test users) with password: ${DEMO_PASSWORD}`,
+  );
   await pool.end();
 }
 
