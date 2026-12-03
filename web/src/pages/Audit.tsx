@@ -30,7 +30,7 @@ function AuditTable({ rows }: { rows: any[] }) {
     <div className="overflow-x-auto">
       <table className="min-w-full text-sm">
         <thead>
-          <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
+          <tr className="border-b border-slate-200 text-start text-xs uppercase tracking-wide text-slate-500">
             <th className="px-3 py-2 font-medium">When</th>
             <th className="px-3 py-2 font-medium">Who</th>
             <th className="px-3 py-2 font-medium">Action</th>

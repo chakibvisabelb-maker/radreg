@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { dateLocale } from "./i18n";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -55,12 +56,12 @@ export const todayIso = () => new Date().toISOString().slice(0, 10);
 export function fmtDate(v: string | null | undefined) {
   if (!v) return "—";
   const d = new Date(v.length === 10 ? `${v}T00:00:00` : v);
-  return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "2-digit" });
+  return d.toLocaleDateString(dateLocale(), { year: "numeric", month: "short", day: "2-digit" });
 }
 
 export function fmtDateTime(v: string | null | undefined) {
   if (!v) return "—";
-  return new Date(v).toLocaleString(undefined, { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return new Date(v).toLocaleString(dateLocale(), { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
 /** Activity shown in the most readable unit, from a TBq value. */

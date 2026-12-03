@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
-  ACTION_LABELS, AUTH_TYPE_LABELS, AUTH_TYPES, availableActions, checkTransition, label, TRANSITIONS, type AuthAction, type AuthType,
+  ACTION_LABELS, AUTH_TYPE_LABELS, AUTH_TYPES, availableActions, canDerive, checkTransition, label, REQUEST_KIND_LABELS, TRANSITIONS, type AuthAction, type AuthType,
 } from "@radreg/shared";
 import { api, fmtActivity, fmtDate, fmtDateTime, useApi } from "../api";
 import {
   Badge, Button, Card, DetailList, ErrorBox, Field, Form, Input, Loading, Modal, PageHeader, SearchBox, Select, Table, Textarea, useDebounced,
 } from "../components/ui";
 import { useSession } from "../session";
+import { DocumentsPanel } from "../components/Documents";
 import { AuditPanel } from "./Audit";
 
 export function AuthorizationsPage() {
@@ -27,8 +28,8 @@ export function AuthorizationsPage() {
   return (
     <>
       <PageHeader
-        title="Authorizations"
-        subtitle="Registrations, licences and import/export authorizations, from application to decision."
+        title="Licences"
+        subtitle="Registrations, licences and import/export permits: application, review, issue, renewal, amendment and cancellation."
         actions={can("authorization:write") && <Button variant="primary" onClick={() => setOpen(true)}>New application</Button>}
       />
       <Card>
@@ -45,8 +46,9 @@ export function AuthorizationsPage() {
             columns={[
               { header: "Ref.", cell: (r) => <span className="font-mono text-xs">{r.ref_no}</span> },
               { header: "Type", cell: (r) => AUTH_TYPE_LABELS[r.auth_type as AuthType] },
-              { header: "Facility", cell: (r) => r.facility_name },
-              { header: "Officer", cell: (r) => r.assigned_officer_name ?? "—" },
+              { header: "Request", cell: (r) => REQUEST_KIND_LABELS[r.request_kind as keyof typeof REQUEST_KIND_LABELS] ?? "—" },
+              { header: "Facility", cell: (r) => <span data-no-translate>{r.facility_name}</span> },
+              { header: "Officer", cell: (r) => <span data-no-translate>{r.assigned_officer_name ?? "—"}</span> },
               { header: "Valid", cell: (r) => (r.valid_from ? `${fmtDate(r.valid_from)} – ${fmtDate(r.valid_until)}` : "—") },
               { header: "Status", cell: (r) => <Badge value={r.effective_status} /> },
             ]}
@@ -164,6 +166,8 @@ function TransitionDialog({ auth, action, onDone, onCancel }: { auth: any; actio
   const [validFrom, setValidFrom] = useState(auth.valid_from ?? "");
   const [validUntil, setValidUntil] = useState(auth.valid_until ?? "");
   const rule = TRANSITIONS[action];
+  // Withdrawing an issued licence is a decision and needs a recorded reason.
+  const reasonRequired = rule.commentRequired || (action === "withdraw" && (auth.status === "approved" || auth.status === "suspended"));
   return (
     <Form
       submitLabel={ACTION_LABELS[action]}
@@ -186,8 +190,8 @@ function TransitionDialog({ auth, action, onDone, onCancel }: { auth: any; actio
           </Field>
         </>
       )}
-      <Field label={rule.commentRequired ? "Reason *" : "Comment"} wide>
-        <Textarea required={rule.commentRequired} value={comment} onChange={(e) => setComment(e.target.value)} />
+      <Field label={reasonRequired ? "Reason *" : "Comment"} wide>
+        <Textarea required={reasonRequired} value={comment} onChange={(e) => setComment(e.target.value)} />
       </Field>
     </Form>
   );
@@ -199,8 +203,21 @@ export function AuthorizationDetail() {
   const { data: a, error, reload } = useApi(`/authorizations/${id}`);
   const [editing, setEditing] = useState(false);
   const [action, setAction] = useState<AuthAction | null>(null);
+  const [deriveError, setDeriveError] = useState<string | null>(null);
+  const nav = useNavigate();
   if (error) return <ErrorBox message={error} />;
   if (!a) return <Loading />;
+
+  async function derive(kind: "renewal" | "amendment") {
+    setDeriveError(null);
+    try {
+      const child = await api(`/authorizations/${a.id}/derive`, { body: { kind } });
+      nav(`/authorizations/${child.id}`);
+    } catch (e) {
+      setDeriveError((e as Error).message);
+    }
+  }
+  const derivable = can("authorization:write") && canDerive("renewal", a.status, a.has_open_child).ok;
 
   const actions = availableActions(a.status).map((act) => ({
     act,
@@ -220,22 +237,45 @@ export function AuthorizationDetail() {
   return (
     <>
       <PageHeader
-        crumb={{ to: "/authorizations", label: "Authorizations" }}
+        crumb={{ to: "/authorizations", label: "Licences" }}
         title={
           <span className="flex items-center gap-3">
-            {a.ref_no} <Badge value={a.effective_status} />
+            <span data-no-translate>{a.ref_no}</span> <Badge value={a.effective_status} />
+            {a.request_kind !== "new" && <Badge tone="blue">{REQUEST_KIND_LABELS[a.request_kind as keyof typeof REQUEST_KIND_LABELS]}</Badge>}
           </span>
         }
         subtitle={
           <>
             {AUTH_TYPE_LABELS[a.auth_type as AuthType]} for{" "}
             <Link to={`/facilities/${a.facility_id}`} className="text-brand-700 hover:underline">
-              {a.facility_ref} · {a.facility_name}
+              <span data-no-translate>{a.facility_ref} · {a.facility_name}</span>
             </Link>
           </>
         }
-        actions={editable && <Button onClick={() => setEditing(true)}>Edit application</Button>}
+        actions={
+          <>
+            {a.verification_code && <a href={`/api/authorizations/${a.id}/certificate.pdf`} target="_blank" rel="noreferrer"><Button>Download certificate</Button></a>}
+            {derivable && <Button onClick={() => derive("renewal")}>Renew</Button>}
+            {derivable && <Button onClick={() => derive("amendment")}>Amend</Button>}
+            {editable && <Button onClick={() => setEditing(true)}>Edit application</Button>}
+          </>
+        }
       />
+      <ErrorBox message={deriveError} />
+      {(a.parent_id || a.children?.length > 0) && (
+        <div className="mb-5 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">
+          {a.parent_id && (
+            <div>
+              {REQUEST_KIND_LABELS[a.request_kind as keyof typeof REQUEST_KIND_LABELS]} of <Link data-no-translate className="font-mono underline" to={`/authorizations/${a.parent_id}`}>{a.parent_ref}</Link>
+            </div>
+          )}
+          {a.children?.map((c: any) => (
+            <div key={c.id}>
+              {REQUEST_KIND_LABELS[c.request_kind as keyof typeof REQUEST_KIND_LABELS]}: <Link data-no-translate className="font-mono underline" to={`/authorizations/${c.id}`}>{c.ref_no}</Link> <Badge value={c.status} />
+            </div>
+          ))}
+        </div>
+      )}
 
       {can("authorization:write") && actions.length > 0 && (
         <Card title="Workflow actions" className="mb-5">
@@ -243,7 +283,7 @@ export function AuthorizationDetail() {
             {actions.map(({ act, check }) => (
               <Button
                 key={act}
-                variant={act === "approve" || act === "submit" || act === "start_review" || act === "reinstate" ? "primary" : act === "reject" || act === "revoke" ? "danger" : "secondary"}
+                variant={act === "approve" || act === "submit" || act === "start_review" || act === "reinstate" ? "primary" : act === "reject" || act === "revoke" || (act === "withdraw" && a.status !== "draft") ? "danger" : "secondary"}
                 disabled={!check.ok}
                 title={check.ok ? undefined : check.reason}
                 onClick={() => setAction(act)}
@@ -267,11 +307,11 @@ export function AuthorizationDetail() {
               items={[
                 ["Practice", a.practice],
                 ["Validity", a.valid_from ? `${fmtDate(a.valid_from)} – ${fmtDate(a.valid_until)}` : "Not set"],
-                ["Assigned officer", a.assigned_officer_name],
-                ["Prepared by", a.created_by_name],
+                ["Assigned officer", <span data-no-translate>{a.assigned_officer_name ?? "—"}</span>],
+                ["Prepared by", <span data-no-translate>{a.created_by_name ?? "—"}</span>],
                 ["Decision", a.decided_by_name ? `${a.decided_by_name}, ${fmtDateTime(a.decided_at)}` : "—"],
-                ["Scope", <span className="whitespace-pre-wrap">{a.scope ?? "—"}</span>],
-                ["Conditions", <span className="whitespace-pre-wrap">{a.conditions ?? "—"}</span>],
+                ["Scope", <span data-no-translate className="whitespace-pre-wrap">{a.scope ?? "—"}</span>],
+                ["Conditions", <span data-no-translate className="whitespace-pre-wrap">{a.conditions ?? "—"}</span>],
               ]}
             />
           </Card>
@@ -292,17 +332,18 @@ export function AuthorizationDetail() {
         <Card title="Workflow history">
           <ol className="space-y-3 text-sm">
             {a.events.map((e: any) => (
-              <li key={e.id} className="border-l-2 border-brand-100 pl-3">
+              <li key={e.id} className="border-s-2 border-brand-100 ps-3">
                 <div className="font-medium text-slate-800">{e.action === "create" ? "Application created" : ACTION_LABELS[e.action as AuthAction] ?? label(e.action)}</div>
                 <div className="text-xs text-slate-500">
                   {e.actor_name ?? "—"} · {fmtDateTime(e.created_at)}
                 </div>
-                {e.comment && <div className="mt-1 text-slate-600">“{e.comment}”</div>}
+                {e.comment && <div data-no-translate className="mt-1 text-slate-600">“{e.comment}”</div>}
               </li>
             ))}
           </ol>
         </Card>
       </div>
+      <div className="mt-5"><DocumentsPanel entityType="authorization" entityId={a.id} /></div>
       {can("audit:read") && <div className="mt-5"><AuditPanel entityType="authorization" entityId={a.id} /></div>}
 
       <Modal title="Edit application" open={editing} onClose={() => setEditing(false)} wide>

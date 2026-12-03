@@ -2,6 +2,7 @@ export * from "./roles";
 export * from "./authorization-workflow";
 export * from "./sources";
 export * from "./inspections";
+export * from "./doses";
 
 export function label(value: string | null | undefined): string {
   if (!value) return "—";

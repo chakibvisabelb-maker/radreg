@@ -1,12 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { can as canRole, type Permission, type Role } from "@radreg/shared";
+import { can as canPerm, type Permission } from "@radreg/shared";
 import { api } from "./api";
 
 export interface SessionUser {
   id: string;
   email: string;
   full_name: string;
-  role: Role;
+  role: string;
+  role_name: string;
+  permissions: string[];
 }
 
 interface SessionValue {
@@ -43,7 +45,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
-  const can = useCallback((p: Permission) => canRole(user?.role, p), [user]);
+  const can = useCallback((p: Permission) => canPerm(user?.permissions, p), [user]);
 
   return <Ctx.Provider value={{ user, ready, can, signIn, signOut }}>{children}</Ctx.Provider>;
 }

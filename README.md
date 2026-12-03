@@ -7,30 +7,43 @@ append-only audit trail.
 
 It is an independent, original application. It is not affiliated with or endorsed by any international organisation.
 
-## What the MVP covers
+## What it covers
+
+The scope follows the regulator's project card (translated in [docs/requirements.md](docs/requirements.md), with the status of each objective).
+Mission: track radiation-emitting devices and sources from entry until they leave service, protecting people, the public, workers and the environment.
 
 | Area | What you can do |
 | --- | --- |
-| **Dashboard** | Sources reported lost or stolen, applications waiting for action, authorizations expiring within 90 days, upcoming inspections, overdue findings, sources by security category |
-| **Facilities** | Register of licensees/sites with practice, region, contact; one page per facility showing its sources, authorizations, inspections and enforcement |
-| **Radiation sources** | Sealed and unsealed sources and radiation generators. Activity is decay-corrected to today and the security category (1–5) is computed from A/D. Status history is append-only (in use, in storage, disused, transferred, exported, disposed, lost, stolen, recovered) |
-| **Authorizations** | Registrations, licences, import/export/transfer/disposal. Workflow: draft → submitted → under review → approved / rejected, then suspend, reinstate or revoke. Includes a four-eyes rule, reasons required for negative decisions, a validity period required for approval, terms locked after the decision, and expiry shown automatically |
-| **Inspections** | Planning, results, findings with severity and due dates, closure with a resolution note, overdue flags |
-| **Enforcement** | Warnings, notices of violation, directives, fines, suspension and revocation orders, linked to findings and tracked to compliance |
-| **Users & roles** | Admin-managed accounts with no self-registration. Five roles. The last active admin cannot be removed |
+| **Dashboard** | Alerts: lost or stolen sources, Category 1–3 sources without a valid licence, licences expiring, calibration due, doses above the investigation level or limits, overdue inspections with none planned, open high-severity events. Plus key counts and work queues |
+| **Facilities** | Licensees and sites with practice, region, contact and Commercial Registration number (verified against the Commercial Registry). Each facility page shows its sources, licences, inspections, enforcement, workers, events and documents |
+| **Sources and devices** | Sealed and unsealed sources, radiation generators, associated equipment, measuring instruments (with calibration due date) and transport vehicles (with plate number). Activity is decay-corrected and the category (1–5) computed from A/D; a manual category needs a recorded reason. Security level A/B/C follows the category. Append-only history from import (with the customs declaration number) to export, disposal or decommissioning. Recording a loss or theft notifies the Ministry of Interior |
+| **Licences** | Registrations, licences and import/export/transfer/disposal permits. Draft → submitted → under review → approved / rejected; then renew, amend, withdraw, suspend, reinstate or cancel. Four-eyes rule, reasons required for negative decisions. A renewal or amendment is a linked request; once approved it supersedes the old licence, which stays valid until the new one starts. Approved licences get a PDF certificate with a QR code and a public verification page (`/verify/<code>`) |
+| **Inspections** | Risk-based programme (interval from the highest source category and the practice), planning, electronic checklists (administrator-defined) whose non-compliant items raise findings, corrective actions with due dates and closure notes |
+| **Enforcement** | Warnings, notices, directives, fines, suspension and revocation orders, facility closure; linked to findings and the licence concerned; referral to the Ministry of Justice |
+| **Radiological events** | Lost, stolen and found sources, overexposure, contamination, transport and other events, from report to closure, with an ITDB relevance flag and reference |
+| **Workers and doses** | Occupationally exposed workers (Category A/B) and dose records (effective, lens, skin). Annual and 5-year totals graded against the investigation level (6 mSv) and limits (20 mSv average, 50 mSv in one year, lens 20, skin 500). CSV import matched by national ID, CSV export, exchange with the National Dose Registry |
+| **Reports** | Nine ready-made reports (expiring licences, register by category, lost/stolen, entries and exits, doses, inspection programme, enforcement, events, calibration due) with CSV export for Excel and print-to-PDF |
+| **Integrations** | Commercial Registry, Customs, Ministry of Interior, Ministry of Justice, National Dose Registry, IAEA ITDB (receive only); settings for national-ID sign-in (Tawtheeq/NAS, OIDC) and Active Directory/LDAP. Every call is logged. **All connectors are simulated**: they answer locally and are marked as simulated until production access over the government network is configured |
+| **Documents** | Attach files to facilities, sources, licences, inspections, enforcement actions, workers and events. The administrator sets allowed types and maximum size; the content must match the file type |
+| **Administration** | Users (admin-managed, no self-registration), custom roles with a permission matrix, upload rules, inspection checklists |
 | **Audit trail** | Who changed what, when, with before/after values, including sign-ins and failed sign-ins. The database refuses updates and deletes |
+| **Arabic** | The whole interface switches between English and Arabic (right-to-left) from the sidebar or login page |
 
 ### Roles
 
+Roles are stored in the database and edited on **Roles and permissions**. The built-in roles are:
+
 | Role | Can |
 | --- | --- |
-| Administrator | Everything, including users and the audit trail |
-| Registry officer | Facilities and sources (register, edit, record status changes) |
-| Licensing officer | Authorizations (prepare, review, decide) and facility details |
-| Inspector | Inspections, findings, enforcement actions |
-| Viewer | Read-only access to the register and processes |
+| Administrator | Everything |
+| Registry officer | Facilities, sources and devices, documents, external checks |
+| Licensing officer | Licences (prepare, review, decide) and documents |
+| Inspector | Inspections, checklists, findings, enforcement, events, documents |
+| Dosimetry officer | Workers, dose records, NDR exchange |
+| Viewer | Read-only access |
 
-Permissions live in `shared/src/roles.ts` and are enforced by the API. The UI only hides controls.
+Permissions are enforced by the API (`requirePermission`) from the role stored in the database. The UI only hides controls.
+At least one active user must keep the right to manage users.
 
 ## Run it locally
 
@@ -67,6 +80,7 @@ The demo accounts all use the password `radreg-demo-2026`:
 | licensing@radreg.test | Licensing officer (Sofia) |
 | licensing2@radreg.test | Licensing officer (Rahul) |
 | inspector@radreg.test | Inspector |
+| dosimetry@radreg.test | Dosimetry officer |
 | viewer@radreg.test | Viewer |
 
 Two licensing officers exist so you can try the four-eyes rule. Whoever prepared an application cannot approve it.
@@ -76,7 +90,7 @@ Other commands:
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Unit tests for roles, workflow rules, decay and categorization |
+| `npm test` | Unit tests for permissions, licence lifecycle and validity, decay, categories, security levels, dose levels and inspection intervals |
 | `npm run typecheck` | Type-check API and web |
 | `npm run db:reset` | Drop everything, re-migrate, re-seed |
 | `npm run db:down` | Stop Postgres (data is kept in a Docker volume) |
@@ -84,9 +98,10 @@ Other commands:
 ## Project layout
 
 ```
-shared/   Pure domain rules used by both API and UI: roles, authorization workflow, source physics
+shared/   Pure domain rules used by both API and UI: permissions, licence workflow, source physics, doses, inspections
 server/   Express + TypeScript API, SQL migrations (server/db/migrations), seed script
-web/      React + TypeScript + Tailwind single-page app (Vite)
+web/      React + TypeScript + Tailwind single-page app (Vite); web/src/i18n-dict.json holds the Arabic translations
+docs/     requirements.md: English translation of the project card and status per objective
 ```
 
 Design notes:
@@ -100,14 +115,17 @@ Design notes:
   reference table. A regulator must check them against its official reference data before relying on them.
   Unknown nuclides are shown as "not assessed" and are never guessed.
 
+- **Integrations** live in `server/src/integrations.ts`, one function per operation. Replacing a simulated body with the
+  real government API does not change routes or screens.
+- **Translations** are applied to the page text at runtime from an English→Arabic dictionary. Areas holding user data
+  are marked `data-no-translate`. Add new interface text to `web/src/i18n-dict.json`.
+
 ## Not yet included (candidate next steps)
 
-- Occupationally exposed workers and dose records, with dose-limit reports
-- Radiological incidents and events register
-- Licensee portal (external users submitting applications online), document attachments, generated certificates
-- Import/export notifications between regulators, source manufacturers/models catalogue
-- Configurable master data (regions, practices, nuclide table) from the UI, translations, MFA / directory sign-in
-- Printable reports and statistics exports
+- Live connections to the national systems (needs GOVNET/GDX access and credentials); real NAS/LDAP sign-in
+- Digitally signed certificates (currently verified by QR lookup), and an Arabic version of the PDF certificate
+- Report designer, configurable workflows and custom screens/entities (objective 14)
+- Licensee portal, email notifications, MFA, encryption at rest, native mobile apps, AI-assisted analysis
 
 ## Security notes for anything beyond local use
 

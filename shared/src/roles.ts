@@ -1,21 +1,5 @@
-// Roles and permissions. Pure data, shared by the API (enforcement) and the UI (hiding controls).
-
-export const ROLES = [
-  "admin",
-  "registry_officer",
-  "licensing_officer",
-  "inspector",
-  "viewer",
-] as const;
-export type Role = (typeof ROLES)[number];
-
-export const ROLE_LABELS: Record<Role, string> = {
-  admin: "Administrator",
-  registry_officer: "Registry officer",
-  licensing_officer: "Licensing officer",
-  inspector: "Inspector",
-  viewer: "Viewer (read-only)",
-};
+// Permissions. Roles are stored in the database (admins can create custom roles);
+// each role is a named set of these permissions. The API enforces them; the UI only hides controls.
 
 export const PERMISSIONS = [
   "facility:write",
@@ -24,24 +8,39 @@ export const PERMISSIONS = [
   "authorization:decide",
   "inspection:write",
   "enforcement:write",
+  "worker:write",
+  "event:write",
+  "document:upload",
+  "integration:use",
+  "settings:manage",
   "user:manage",
   "audit:read",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
-const MATRIX: Record<Role, Permission[]> = {
-  admin: [...PERMISSIONS],
-  registry_officer: ["facility:write", "source:write"],
-  licensing_officer: ["authorization:write", "authorization:decide", "facility:write"],
-  inspector: ["inspection:write", "enforcement:write"],
-  viewer: [],
+export const PERMISSION_LABELS: Record<Permission, string> = {
+  "facility:write": "Register and edit facilities",
+  "source:write": "Register sources and devices, record status changes",
+  "authorization:write": "Prepare and process authorizations",
+  "authorization:decide": "Take licensing decisions (approve, reject, suspend, cancel)",
+  "inspection:write": "Plan and record inspections and findings",
+  "enforcement:write": "Issue and update enforcement actions",
+  "worker:write": "Maintain workers and dose records",
+  "event:write": "Record and follow up radiological events",
+  "document:upload": "Attach documents",
+  "integration:use": "Run checks against external systems",
+  "settings:manage": "Manage settings, checklists and integrations",
+  "user:manage": "Manage users and roles",
+  "audit:read": "Read the audit trail",
 };
 
-export function can(role: Role | undefined | null, permission: Permission): boolean {
-  if (!role) return false;
-  return MATRIX[role]?.includes(permission) ?? false;
+/** Role keys are free-form (custom roles); built-in keys are listed for seeding and defaults. */
+export type Role = string;
+
+export function can(permissions: readonly string[] | undefined | null, permission: Permission): boolean {
+  return !!permissions && permissions.includes(permission);
 }
 
-export function permissionsFor(role: Role): Permission[] {
-  return [...MATRIX[role]];
+export function isPermission(p: string): p is Permission {
+  return (PERMISSIONS as readonly string[]).includes(p);
 }

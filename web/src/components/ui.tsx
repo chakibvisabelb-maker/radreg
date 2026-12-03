@@ -202,7 +202,7 @@ export function Table<T extends { id: string | number }>({ rows, columns, onRowC
     <div className="overflow-x-auto">
       <table className="min-w-full text-sm">
         <thead>
-          <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
+          <tr className="border-b border-slate-200 text-start text-xs uppercase tracking-wide text-slate-500">
             {columns.map((c) => (
               <th key={c.header} className={cx("px-3 py-2 font-medium", c.className)}>
                 {c.header}

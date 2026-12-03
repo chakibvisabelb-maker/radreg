@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
-import { can, type Permission, type Role } from "@radreg/shared";
+import { can, type Permission } from "@radreg/shared";
 import { pool } from "./db";
 
 const SECRET = process.env.JWT_SECRET || "dev-only-change-me";
@@ -11,7 +11,19 @@ export interface SessionUser {
   id: string;
   email: string;
   full_name: string;
-  role: Role;
+  role: string;
+  role_name: string;
+  permissions: string[];
+}
+
+/** Loads an active user with their role's current permissions. */
+export async function loadSessionUser(id: string): Promise<SessionUser | undefined> {
+  const { rows } = await pool.query(
+    `select u.id, u.email, u.full_name, u.role, r.name as role_name, r.permissions
+     from users u join roles r on r.key = u.role where u.id = $1 and u.active`,
+    [id],
+  );
+  return rows[0];
 }
 
 declare global {
@@ -39,11 +51,8 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
   if (!token) return next();
   try {
     const payload = jwt.verify(token, SECRET) as { sub: string };
-    const { rows } = await pool.query(
-      "select id, email, full_name, role from users where id = $1 and active",
-      [payload.sub],
-    );
-    if (rows[0]) req.user = rows[0];
+    const user = await loadSessionUser(payload.sub);
+    if (user) req.user = user;
   } catch {
     // invalid or expired token: treated as anonymous
   }
@@ -58,7 +67,7 @@ export function requireUser(req: Request, res: Response, next: NextFunction) {
 export function requirePermission(permission: Permission) {
   return (req: Request, res: Response, next: NextFunction) => {
     if (!req.user) return res.status(401).json({ error: "Please sign in." });
-    if (!can(req.user.role, permission)) {
+    if (!can(req.user.permissions, permission)) {
       return res.status(403).json({ error: "Your role does not allow this action." });
     }
     next();

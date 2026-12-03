@@ -8,7 +8,13 @@ import { auditRouter, dashboardRouter } from "./routes/dashboard";
 import { facilitiesRouter } from "./routes/facilities";
 import { enforcementRouter, findingsRouter, inspectionsRouter } from "./routes/inspections";
 import { sourcesRouter } from "./routes/sources";
-import { usersRouter } from "./routes/users";
+import { certificatesRouter, verifyRouter } from "./routes/certificates";
+import { documentsRouter } from "./routes/documents";
+import { eventsRouter } from "./routes/events";
+import { reportsRouter } from "./routes/reports";
+import { checklistsRouter, integrationsRouter, settingsRouter } from "./routes/settings";
+import { rolesRouter, usersRouter } from "./routes/users";
+import { dosesRouter, workersRouter } from "./routes/workers";
 
 export function createApp() {
   const app = express();
@@ -19,10 +25,21 @@ export function createApp() {
 
   app.get("/api/health", (_req, res) => res.json({ ok: true }));
   app.use("/api/auth", authRouter);
+  app.use("/api/verify", verifyRouter); // public: licence verification by QR code
   app.use("/api/users", usersRouter);
+  app.use("/api/roles", rolesRouter);
   app.use("/api/facilities", facilitiesRouter);
   app.use("/api/sources", sourcesRouter);
+  app.use("/api/authorizations", certificatesRouter);
   app.use("/api/authorizations", authorizationsRouter);
+  app.use("/api/workers", workersRouter);
+  app.use("/api/doses", dosesRouter);
+  app.use("/api/events", eventsRouter);
+  app.use("/api/documents", documentsRouter);
+  app.use("/api/settings", settingsRouter);
+  app.use("/api/checklists", checklistsRouter);
+  app.use("/api/integrations", integrationsRouter);
+  app.use("/api/reports", reportsRouter);
   app.use("/api/inspections", inspectionsRouter);
   app.use("/api/findings", findingsRouter);
   app.use("/api/enforcement", enforcementRouter);

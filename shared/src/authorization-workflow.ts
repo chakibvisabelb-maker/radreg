@@ -10,6 +10,7 @@ export const AUTH_STATUSES = [
   "withdrawn",
   "suspended",
   "revoked",
+  "superseded",
 ] as const;
 export type AuthStatus = (typeof AUTH_STATUSES)[number];
 
@@ -24,6 +25,22 @@ export const AUTH_TYPE_LABELS: Record<AuthType, string> = {
   transfer: "Transfer authorization",
   disposal: "Disposal authorization",
 };
+
+/** Renewal and amendment are new applications linked to the licence they replace. */
+export const REQUEST_KINDS = ["new", "renewal", "amendment"] as const;
+export type RequestKind = (typeof REQUEST_KINDS)[number];
+export const REQUEST_KIND_LABELS: Record<RequestKind, string> = {
+  new: "New application",
+  renewal: "Renewal",
+  amendment: "Amendment",
+};
+
+/** A licence can be renewed or amended while it is approved; renewal is also allowed after expiry. */
+export function canDerive(kind: "renewal" | "amendment", status: AuthStatus, hasOpenChild: boolean): { ok: true } | { ok: false; reason: string } {
+  if (hasOpenChild) return { ok: false, reason: "A renewal or amendment for this licence is already in progress." };
+  if (status !== "approved") return { ok: false, reason: `Only an approved licence can be ${kind === "renewal" ? "renewed" : "amended"}.` };
+  return { ok: true };
+}
 
 export type AuthAction =
   | "submit"
@@ -45,7 +62,7 @@ export const ACTION_LABELS: Record<AuthAction, string> = {
   withdraw: "Withdraw",
   suspend: "Suspend",
   reinstate: "Reinstate",
-  revoke: "Revoke",
+  revoke: "Cancel licence",
 };
 
 interface TransitionRule {
@@ -62,7 +79,7 @@ export const TRANSITIONS: Record<AuthAction, TransitionRule> = {
   return_to_applicant: { from: ["submitted", "under_review"], to: "draft", decision: false, commentRequired: true },
   approve: { from: ["under_review"], to: "approved", decision: true, commentRequired: false },
   reject: { from: ["under_review"], to: "rejected", decision: true, commentRequired: true },
-  withdraw: { from: ["draft", "submitted", "under_review"], to: "withdrawn", decision: false, commentRequired: false },
+  withdraw: { from: ["draft", "submitted", "under_review", "approved", "suspended"], to: "withdrawn", decision: false, commentRequired: false },
   suspend: { from: ["approved"], to: "suspended", decision: true, commentRequired: true },
   reinstate: { from: ["suspended"], to: "approved", decision: true, commentRequired: true },
   revoke: { from: ["approved", "suspended"], to: "revoked", decision: true, commentRequired: true },
@@ -88,14 +105,16 @@ export function checkTransition(action: AuthAction, ctx: TransitionContext): Tra
   if (!rule.from.includes(ctx.status)) {
     return { ok: false, reason: `Cannot ${ACTION_LABELS[action].toLowerCase()} an authorization that is ${ctx.status.replace("_", " ")}.` };
   }
-  if (rule.decision) {
+  const decision = rule.decision || (action === "withdraw" && (ctx.status === "approved" || ctx.status === "suspended"));
+  const commentRequired = rule.commentRequired || decision && action === "withdraw";
+  if (decision) {
     if (!ctx.canDecide) return { ok: false, reason: "Your role cannot take regulatory decisions." };
     // Four-eyes principle: the person who prepared an application may not decide on it.
     if (ctx.createdBy && ctx.createdBy === ctx.actorId) {
       return { ok: false, reason: "The officer who prepared this application cannot also decide on it (four-eyes rule)." };
     }
   }
-  if (rule.commentRequired && !ctx.comment?.trim()) {
+  if (commentRequired && !ctx.comment?.trim()) {
     return { ok: false, reason: "A comment explaining the reason is required for this action." };
   }
   if (action === "approve") {
@@ -118,4 +137,18 @@ export function effectiveStatus(status: AuthStatus, validUntil: string | null, t
 
 export function isEditable(status: AuthStatus): boolean {
   return status === "draft";
+}
+
+/**
+ * Whether a licence is valid on a given day. A licence replaced by an approved renewal or amendment
+ * stays valid until its replacement takes effect, so an early renewal never leaves a gap.
+ */
+export function isValidOn(
+  a: { status: string; validFrom: string | null; validUntil: string | null; replacementStarts?: string | null },
+  today: string,
+): boolean {
+  const inPeriod = (!a.validFrom || a.validFrom <= today) && (!a.validUntil || a.validUntil >= today);
+  if (a.status === "approved") return inPeriod;
+  if (a.status === "superseded") return inPeriod && !!a.replacementStarts && a.replacementStarts > today;
+  return false;
 }

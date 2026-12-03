@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ENFORCEMENT_TYPES, FINDING_SEVERITIES, INSPECTION_STATUSES, INSPECTION_TYPES, label } from "@radreg/shared";
+import { CHECKLIST_RESULTS, ENFORCEMENT_TYPES, FINDING_SEVERITIES, INSPECTION_STATUSES, INSPECTION_TYPES, label, type ChecklistItem } from "@radreg/shared";
 import { api, fmtDate, todayIso, useApi } from "../api";
 import {
   Badge, Button, Card, DetailList, ErrorBox, Field, Form, Input, Loading, Modal, PageHeader, SearchBox, Select, Table, Textarea, useDebounced,
 } from "../components/ui";
+import { DocumentsPanel } from "../components/Documents";
 import { useSession } from "../session";
 import { AuditPanel } from "./Audit";
 
@@ -162,8 +163,10 @@ function CloseFindingForm({ finding, onSaved, onCancel }: { finding: any; onSave
 }
 
 export function EnforcementForm({ facilityId, findingId, onSaved, onCancel }: { facilityId: string; findingId?: string; onSaved: () => void; onCancel: () => void }) {
-  const [v, setV] = useState({ action_type: "notice_of_violation", status: "open", issued_date: todayIso(), due_date: "", amount: "", description: "" });
+  const [v, setV] = useState({ action_type: "notice_of_violation", status: "open", issued_date: todayIso(), due_date: "", amount: "", description: "", authorization_id: "" });
   const set = (k: string) => (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value });
+  const { data: facility } = useApi<any>(`/facilities/${facilityId}`);
+  const licences = (facility?.authorizations ?? []).filter((a: any) => a.status === "approved" || a.status === "suspended");
   return (
     <Form
       onCancel={onCancel}
@@ -182,6 +185,11 @@ export function EnforcementForm({ facilityId, findingId, onSaved, onCancel }: { 
       <Field label="Compliance due">
         <Input type="date" value={v.due_date} onChange={set("due_date")} />
       </Field>
+      {(v.action_type === "suspension" || v.action_type === "revocation" || v.action_type === "facility_closure") && (
+        <Field label="Licence concerned">
+          <Select placeholder="— none —" options={licences.map((a: any) => ({ value: a.id, label: a.ref_no }))} value={v.authorization_id} onChange={set("authorization_id")} />
+        </Field>
+      )}
       {v.action_type === "fine" && (
         <Field label="Amount">
           <Input type="number" min="0" step="any" value={v.amount} onChange={set("amount")} />
@@ -219,7 +227,7 @@ export function InspectionDetail() {
           <>
             {label(i.inspection_type)} inspection of{" "}
             <Link to={`/facilities/${i.facility_id}`} className="text-brand-700 hover:underline">
-              {i.facility_ref} · {i.facility_name}
+              <span data-no-translate>{i.facility_ref} · {i.facility_name}</span>
             </Link>
           </>
         }
@@ -236,6 +244,7 @@ export function InspectionDetail() {
             ]}
           />
         </Card>
+        <ChecklistPanel inspection={i} canWrite={write} onSaved={reload} />
         <Card title={`Findings (${i.findings.length})`}>
           <Table
             rows={i.findings}
@@ -255,7 +264,7 @@ export function InspectionDetail() {
                       {can("enforcement:write") && f.severity !== "observation" && <Button variant="ghost" onClick={() => setEnforcing(f)}>Enforce</Button>}
                     </div>
                   ),
-                className: "text-right",
+                className: "text-end",
               },
             ]}
           />
@@ -273,6 +282,7 @@ export function InspectionDetail() {
             ]}
           />
         </Card>
+        <DocumentsPanel entityType="inspection" entityId={i.id} />
         {can("audit:read") && <AuditPanel entityType="inspection" entityId={i.id} />}
       </div>
       <Modal title="Edit inspection" open={editing} onClose={() => setEditing(false)} wide>
@@ -287,6 +297,131 @@ export function InspectionDetail() {
       <Modal title="Issue enforcement action" open={!!enforcing} onClose={() => setEnforcing(null)}>
         {enforcing && <EnforcementForm facilityId={i.facility_id} findingId={enforcing.id} onCancel={() => setEnforcing(null)} onSaved={() => { setEnforcing(null); reload(); }} />}
       </Modal>
+    </>
+  );
+}
+
+const RESULT_LABEL: Record<string, string> = { compliant: "Compliant", non_compliant: "Non-compliant", not_applicable: "N/A" };
+
+/** Electronic checklist: answers per item; non-compliant items can raise findings in one step. */
+function ChecklistPanel({ inspection, canWrite, onSaved }: { inspection: any; canWrite: boolean; onSaved: () => void }) {
+  const { data: templates } = useApi<any[]>("/checklists");
+  const [templateId, setTemplateId] = useState<string>(inspection.checklist_template_id ?? "");
+  const [answers, setAnswers] = useState<Record<string, { result: string; note?: string }>>(inspection.checklist_answers ?? {});
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+  const closed = inspection.status === "completed" || inspection.status === "cancelled";
+  const editable = canWrite && !closed;
+  const tpl = templates?.find((t) => t.id === templateId) ?? inspection.checklist;
+  const items: ChecklistItem[] = tpl?.items ?? [];
+  const sections = [...new Set(items.map((i) => i.section))];
+  const answered = items.filter((i) => answers[i.id]).length;
+  const nonCompliant = items.filter((i) => answers[i.id]?.result === "non_compliant").length;
+
+  async function save(raise: boolean) {
+    setError(null);
+    setSaved(null);
+    try {
+      const r = await api(`/inspections/${inspection.id}/checklist`, { method: "PUT", body: { template_id: templateId, answers, raise_findings: raise } });
+      setSaved(raise ? `Saved. ${r.findings_raised} finding(s) raised.` : "Saved.");
+      onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  if (!tpl && !editable) return null;
+  return (
+    <Card
+      title="Inspection checklist"
+      actions={tpl && <span className="text-xs text-slate-500"><span data-no-translate>{answered}/{items.length}</span> answered · <span data-no-translate>{nonCompliant}</span> non-compliant</span>}
+    >
+      {editable && (
+        <div className="mb-4 max-w-sm">
+          <Select placeholder="Choose a checklist…" options={(templates ?? []).filter((t) => t.active).map((t) => ({ value: t.id, label: t.name }))} value={templateId} onChange={(e) => setTemplateId(e.target.value)} />
+        </div>
+      )}
+      {sections.map((sec) => (
+        <div key={sec} className="mb-4">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500" data-no-translate>{sec}</h3>
+          <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
+            {items.filter((it) => it.section === sec).map((it) => {
+              const a = answers[it.id];
+              return (
+                <li key={it.id} className="grid gap-2 px-3 py-2 text-sm sm:grid-cols-[1fr_auto]">
+                  <div data-no-translate><span className="me-2 font-mono text-xs text-slate-400">{it.id}</span>{it.text}</div>
+                  <div className="flex gap-1">
+                    {CHECKLIST_RESULTS.map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        disabled={!editable}
+                        onClick={() => setAnswers({ ...answers, [it.id]: { ...a, result: r } })}
+                        className={`rounded border px-2 py-0.5 text-xs ${a?.result === r ? (r === "compliant" ? "border-emerald-300 bg-emerald-50 text-emerald-800" : r === "non_compliant" ? "border-red-300 bg-red-50 text-red-800" : "border-slate-300 bg-slate-100 text-slate-700") : "border-slate-200 text-slate-500 hover:bg-slate-50"} disabled:cursor-default`}
+                      >
+                        {RESULT_LABEL[r]}
+                      </button>
+                    ))}
+                  </div>
+                  {a?.result === "non_compliant" && (
+                    <div className="sm:col-span-2">
+                      <Input placeholder="Describe the non-compliance" disabled={!editable} value={a.note ?? ""} onChange={(e) => setAnswers({ ...answers, [it.id]: { ...a, note: e.target.value } })} />
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+      <ErrorBox message={error} />
+      {saved && <p className="text-sm text-emerald-700">{saved}</p>}
+      {editable && tpl && (
+        <div className="mt-3 flex justify-end gap-2">
+          <Button onClick={() => save(false)}>Save checklist</Button>
+          <Button variant="primary" disabled={nonCompliant === 0} onClick={() => save(true)}>Save and raise findings</Button>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+export function InspectionProgrammePage() {
+  const nav = useNavigate();
+  const { can } = useSession();
+  const { data, error, loading } = useApi<any[]>("/inspections/programme");
+  const rows = [...(data ?? [])].sort((a, b) => a.next_due.localeCompare(b.next_due));
+  return (
+    <>
+      <PageHeader
+        title="Inspection programme"
+        subtitle="Risk-based: facilities with higher-category sources or high-risk practices are inspected more often (Category 1 every year, Category 2 or high-risk practice every 2 years, Category 3 every 3 years, others every 5 years)."
+      />
+      <Card>
+        <ErrorBox message={error} />
+        {loading && !data ? <Loading /> : (
+          <Table
+            rows={rows.map((r) => ({ ...r, id: r.facility_id }))}
+            onRowClick={(r) => nav(`/facilities/${r.facility_id}`)}
+            columns={[
+              { header: "Facility", cell: (r: any) => <span data-no-translate><span className="font-mono text-xs">{r.facility_ref}</span> · {r.facility_name}</span> },
+              { header: "Practice", cell: (r: any) => r.practice },
+              { header: "Highest category", cell: (r: any) => (r.highest_category ? <Badge tone={r.highest_category <= 2 ? "red" : r.highest_category === 3 ? "violet" : "slate"}>{`Category ${r.highest_category}`}</Badge> : "—") },
+              { header: "Risk", cell: (r: any) => <Badge tone={r.risk === "high" ? "red" : r.risk === "medium" ? "amber" : "green"}>{label(r.risk)}</Badge> },
+              { header: "Interval", cell: (r: any) => <span><span data-no-translate>{r.interval_months}</span> months</span> },
+              { header: "Last inspected", cell: (r: any) => fmtDate(r.last_inspected) },
+              { header: "Next due", cell: (r: any) => <span className={r.overdue ? "font-medium text-red-700" : ""}>{fmtDate(r.next_due)}{r.overdue && " (overdue)"}</span> },
+              {
+                header: "Planned",
+                cell: (r: any) =>
+                  r.planned_date ? fmtDate(r.planned_date) : can("inspection:write") ? (
+                    <Button variant="ghost" onClick={(e) => { e.stopPropagation(); nav(`/inspections?new=${r.facility_id}`); }}>Plan</Button>
+                  ) : "—",
+              },
+            ]}
+          />
+        )}
+      </Card>
     </>
   );
 }

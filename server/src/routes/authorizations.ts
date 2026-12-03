@@ -1,6 +1,7 @@
+import { randomBytes } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
-import { AUTH_TYPES, can, checkTransition, effectiveStatus, type AuthAction } from "@radreg/shared";
+import { AUTH_TYPES, canDerive, can, checkTransition, effectiveStatus, type AuthAction } from "@radreg/shared";
 import { audit } from "../audit";
 import { requirePermission, requireUser } from "../auth";
 import { insertRow, updateRow } from "../crud";
@@ -11,8 +12,10 @@ export const authorizationsRouter = Router();
 
 const SELECT = `
   select a.*, f.name as facility_name, f.ref_no as facility_ref,
-         o.full_name as assigned_officer_name, d.full_name as decided_by_name, c.full_name as created_by_name
+         o.full_name as assigned_officer_name, d.full_name as decided_by_name, c.full_name as created_by_name,
+         p.ref_no as parent_ref
   from authorizations a
+  left join authorizations p on p.id = a.parent_id
   join facilities f on f.id = a.facility_id
   left join users o on o.id = a.assigned_officer
   left join users d on d.id = a.decided_by
@@ -62,7 +65,7 @@ authorizationsRouter.get(
   h(async (req, res) => {
     const row = (await pool.query(`${SELECT} where a.id = $1`, [req.params.id])).rows[0];
     if (!row) throw notFound("Authorization");
-    const [sources, events] = await Promise.all([
+    const [sources, events, children] = await Promise.all([
       pool.query(
         `select s.id, s.ref_no, s.kind, s.nuclide, s.activity_tbq, s.serial_no
          from authorization_sources x join sources s on s.id = x.source_id where x.authorization_id = $1 order by s.ref_no`,
@@ -73,8 +76,10 @@ authorizationsRouter.get(
          where e.authorization_id = $1 order by e.created_at`,
         [req.params.id],
       ),
+      pool.query("select id, ref_no, request_kind, status, created_at from authorizations where parent_id = $1 order by created_at", [req.params.id]),
     ]);
-    res.json({ ...withEffective(row), sources: sources.rows, events: events.rows });
+    const hasOpenChild = children.rows.some((c) => ["draft", "submitted", "under_review"].includes(c.status));
+    res.json({ ...withEffective(row), sources: sources.rows, events: events.rows, children: children.rows, has_open_child: hasOpenChild });
   }),
 );
 
@@ -147,8 +152,8 @@ authorizationsRouter.post(
         status: current.status,
         createdBy: current.created_by,
         actorId: req.user!.id,
-        canWrite: can(req.user!.role, "authorization:write"),
-        canDecide: can(req.user!.role, "authorization:decide"),
+        canWrite: can(req.user!.permissions, "authorization:write"),
+        canDecide: can(req.user!.permissions, "authorization:decide"),
         validFrom,
         validUntil,
         comment: body.comment,
@@ -169,6 +174,24 @@ authorizationsRouter.post(
         "insert into authorization_events (authorization_id, action, from_status, to_status, comment, actor) values ($1,$2,$3,$4,$5,$6)",
         [current.id, body.action, current.status, check.to, body.comment ?? null, req.user!.id],
       );
+      if (body.action === "approve") {
+        if (!current.verification_code) {
+          await db.query("update authorizations set verification_code = $2 where id = $1", [current.id, randomBytes(12).toString("base64url")]);
+        }
+        // An approved renewal or amendment replaces the licence it was derived from.
+        if (current.parent_id) {
+          const parent = (await db.query("select id, ref_no, status from authorizations where id = $1 for update", [current.parent_id])).rows[0];
+          if (parent && ["approved", "suspended"].includes(parent.status)) {
+            await db.query("update authorizations set status = 'superseded', updated_at = now() where id = $1", [parent.id]);
+            const note = `Replaced by ${current.ref_no} (${current.request_kind})`;
+            await db.query(
+              "insert into authorization_events (authorization_id, action, from_status, to_status, comment, actor) values ($1,'supersede',$2,'superseded',$3,$4)",
+              [parent.id, parent.status, note, req.user!.id],
+            );
+            await audit(db, req, "transition", "authorization", { id: parent.id, ref: parent.ref_no }, { status: parent.status }, { status: "superseded", replaced_by: current.ref_no });
+          }
+        }
+      }
       await audit(
         db,
         req,
@@ -181,5 +204,52 @@ authorizationsRouter.post(
       return updated;
     });
     res.json(result);
+  }),
+);
+
+// Renewal or amendment: a new draft application linked to the licence it will replace.
+authorizationsRouter.post(
+  "/:id/derive",
+  requirePermission("authorization:write"),
+  h(async (req, res) => {
+    const { kind } = z.object({ kind: z.enum(["renewal", "amendment"]) }).parse(req.body);
+    const created = await tx(async (db) => {
+      const parent = (await db.query("select * from authorizations where id = $1 for update", [req.params.id])).rows[0];
+      if (!parent) throw notFound("Authorization");
+      const open = await db.query(
+        "select 1 from authorizations where parent_id = $1 and status in ('draft','submitted','under_review')",
+        [parent.id],
+      );
+      const check = canDerive(kind, parent.status, !!open.rowCount);
+      if (!check.ok) throw new HttpError(409, check.reason);
+      const prefix = parent.auth_type === "import" ? "IMP" : parent.auth_type === "export" ? "EXP" : "AUTH";
+      const child = await insertRow(db, "authorizations", {
+        ref_no: await nextRef(db, prefix, true),
+        facility_id: parent.facility_id,
+        auth_type: parent.auth_type,
+        practice: parent.practice,
+        scope: parent.scope,
+        conditions: parent.conditions,
+        // A renewal continues from the current end date; an amendment keeps the same validity until reviewed.
+        valid_from: kind === "renewal" ? parent.valid_until : parent.valid_from,
+        valid_until: kind === "renewal" ? null : parent.valid_until,
+        assigned_officer: parent.assigned_officer,
+        status: "draft",
+        request_kind: kind,
+        parent_id: parent.id,
+        created_by: req.user!.id,
+      });
+      await db.query(
+        "insert into authorization_sources (authorization_id, source_id) select $1, source_id from authorization_sources where authorization_id = $2",
+        [child.id, parent.id],
+      );
+      await db.query(
+        "insert into authorization_events (authorization_id, action, from_status, to_status, comment, actor) values ($1,'create',null,'draft',$2,$3)",
+        [child.id, `${kind === "renewal" ? "Renewal" : "Amendment"} of ${parent.ref_no}`, req.user!.id],
+      );
+      await audit(db, req, "create", "authorization", { id: child.id, ref: child.ref_no }, undefined, { ...child, derived_from: parent.ref_no });
+      return child;
+    });
+    res.status(201).json(created);
   }),
 );

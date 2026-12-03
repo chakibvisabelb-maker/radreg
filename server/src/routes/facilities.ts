@@ -21,6 +21,7 @@ const fields = {
   contact_email: z.preprocess((v) => (v === "" ? null : v), z.string().email().nullable().optional()),
   contact_phone: optText,
   notes: optText,
+  cr_number: optText,
 };
 
 facilitiesRouter.get(
@@ -30,11 +31,11 @@ facilitiesRouter.get(
     const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
     const { rows } = await pool.query(
       `select f.*,
-         (select count(*)::int from source_current c where c.facility_id = f.id and c.status not in ('exported','disposed','transferred')) as source_count,
+         (select count(*)::int from source_current c where c.facility_id = f.id and c.status not in ('exported','disposed','transferred','decommissioned')) as source_count,
          (select max(a.valid_until) from authorizations a where a.facility_id = f.id and a.status = 'approved') as licensed_until,
          (select max(i.conducted_date) from inspections i where i.facility_id = f.id and i.status = 'completed') as last_inspected
        from facilities f
-       where ($1 = '' or f.name ilike '%' || $1 || '%' or f.ref_no ilike '%' || $1 || '%' or f.region ilike '%' || $1 || '%')
+       where ($1 = '' or f.name ilike '%' || $1 || '%' or f.ref_no ilike '%' || $1 || '%' or f.region ilike '%' || $1 || '%' or f.cr_number ilike '%' || $1 || '%')
        order by f.ref_no`,
       [q],
     );
@@ -49,7 +50,7 @@ facilitiesRouter.get(
     const id = req.params.id;
     const facility = (await pool.query("select * from facilities where id = $1", [id])).rows[0];
     if (!facility) throw notFound("Facility");
-    const [sources, authorizations, inspections, enforcement] = await Promise.all([
+    const [sources, authorizations, inspections, enforcement, workers, events] = await Promise.all([
       pool.query(`${SOURCE_SELECT} where c.facility_id = $1 order by s.ref_no`, [id]),
       pool.query("select * from authorizations where facility_id = $1 order by created_at desc", [id]),
       pool.query(
@@ -60,6 +61,8 @@ facilitiesRouter.get(
         [id],
       ),
       pool.query("select * from enforcement_actions where facility_id = $1 order by issued_date desc", [id]),
+      pool.query("select id, ref_no, full_name, occupation, classification, active from workers where facility_id = $1 order by full_name", [id]),
+      pool.query("select id, ref_no, event_type, severity, status, occurred_at from radiological_events where facility_id = $1 order by occurred_at desc", [id]),
     ]);
     res.json({
       ...facility,
@@ -67,6 +70,8 @@ facilitiesRouter.get(
       authorizations: authorizations.rows,
       inspections: inspections.rows,
       enforcement: enforcement.rows,
+      workers: workers.rows,
+      events: events.rows,
     });
   }),
 );
@@ -90,6 +95,15 @@ facilitiesRouter.patch(
   requirePermission("facility:write"),
   h(async (req, res) => {
     const body = z.object(fields).partial().parse(req.body);
-    res.json(await tx((db) => updateRow(db, req, "facilities", "facility", req.params.id, body)));
+    res.json(
+      await tx(async (db) => {
+        const current = (await db.query("select cr_number from facilities where id = $1", [req.params.id])).rows[0];
+        if (!current) throw notFound("Facility");
+        // A changed CR number is no longer verified against the Commercial Registry.
+        const changes: Record<string, unknown> = { ...body };
+        if (body.cr_number !== undefined && body.cr_number !== current.cr_number) changes.cr_verified_at = null;
+        return updateRow(db, req, "facilities", "facility", req.params.id, changes);
+      }),
+    );
   }),
 );

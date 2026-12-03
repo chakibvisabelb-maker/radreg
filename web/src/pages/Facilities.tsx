@@ -6,6 +6,7 @@ import {
   Badge, Button, Card, CategoryBadge, DetailList, ErrorBox, Field, Form, Input, Loading, Modal, PageHeader, SearchBox, Select, Table, Textarea, useDebounced,
 } from "../components/ui";
 import { useSession } from "../session";
+import { DocumentsPanel } from "../components/Documents";
 import { AuditPanel } from "./Audit";
 
 export function FacilitiesPage() {
@@ -40,7 +41,7 @@ export function FacilitiesPage() {
               { header: "Name", cell: (r) => <span className="font-medium">{r.name}</span> },
               { header: "Practice", cell: (r) => r.practice },
               { header: "Region", cell: (r) => r.region ?? "—" },
-              { header: "Sources", cell: (r) => r.source_count, className: "text-right" },
+              { header: "Sources", cell: (r) => r.source_count, className: "text-end" },
               {
                 header: "Licensed until",
                 cell: (r) => (r.licensed_until ? <span className={r.licensed_until < today ? "text-red-600" : ""}>{fmtDate(r.licensed_until)}</span> : <span className="text-slate-400">none</span>),
@@ -67,10 +68,10 @@ export function FacilitiesPage() {
 
 function FacilityForm({ initial, onSaved, onCancel }: { initial?: any; onSaved: (f: any) => void; onCancel: () => void }) {
   const [v, setV] = useState<any>(
-    initial ?? { name: "", legal_person: "", practice: PRACTICES[0], status: "in_operation", region: "", address: "", contact_name: "", contact_email: "", contact_phone: "", notes: "" },
+    initial ?? { name: "", legal_person: "", practice: PRACTICES[0], status: "in_operation", region: "", address: "", contact_name: "", contact_email: "", contact_phone: "", cr_number: "", notes: "" },
   );
   const set = (k: string) => (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value });
-  const fields = ["name", "legal_person", "practice", "status", "region", "address", "contact_name", "contact_email", "contact_phone", "notes"];
+  const fields = ["name", "legal_person", "practice", "status", "region", "address", "contact_name", "contact_email", "contact_phone", "cr_number", "notes"];
   return (
     <Form
       onCancel={onCancel}
@@ -107,6 +108,9 @@ function FacilityForm({ initial, onSaved, onCancel }: { initial?: any; onSaved: 
       <Field label="Contact phone">
         <Input value={v.contact_phone ?? ""} onChange={set("contact_phone")} />
       </Field>
+      <Field label="Commercial registration (CR) no." hint="Verify it against the Commercial Registry from the facility page.">
+        <Input value={v.cr_number ?? ""} onChange={set("cr_number")} />
+      </Field>
       <Field label="Notes" wide>
         <Textarea value={v.notes ?? ""} onChange={set("notes")} />
       </Field>
@@ -120,17 +124,29 @@ export function FacilityDetail() {
   const { can } = useSession();
   const { data: f, error, reload } = useApi(`/facilities/${id}`);
   const [editing, setEditing] = useState(false);
+  const [cr, setCr] = useState<any>(null);
+  const [crError, setCrError] = useState<string | null>(null);
   if (error) return <ErrorBox message={error} />;
   if (!f) return <Loading />;
+
+  async function verifyCr() {
+    setCrError(null);
+    try {
+      setCr(await api("/integrations/cr-lookup", { body: { cr_number: f.cr_number, facility_id: f.id } }));
+      reload();
+    } catch (e) {
+      setCrError((e as Error).message);
+    }
+  }
 
   return (
     <>
       <PageHeader
         crumb={{ to: "/facilities", label: "Facilities" }}
-        title={f.name}
+        title={<span data-no-translate>{f.name}</span>}
         subtitle={
           <span className="flex items-center gap-2">
-            <span className="font-mono">{f.ref_no}</span> · {f.practice} <Badge value={f.status} />
+            <span data-no-translate className="font-mono">{f.ref_no}</span> · {f.practice} <Badge value={f.status} />
           </span>
         }
         actions={
@@ -145,15 +161,33 @@ export function FacilityDetail() {
         <Card title="Details">
           <DetailList
             items={[
-              ["Legal person / operator", f.legal_person],
-              ["Region", f.region],
-              ["Address", f.address],
-              ["Contact", [f.contact_name, f.contact_email, f.contact_phone].filter(Boolean).join(" · ") || "—"],
-              ["Notes", f.notes],
+              ["Legal person / operator", <span data-no-translate>{f.legal_person ?? "—"}</span>],
+              ["Region", <span data-no-translate>{f.region ?? "—"}</span>],
+              ["Address", <span data-no-translate>{f.address ?? "—"}</span>],
+              ["Contact", <span data-no-translate>{[f.contact_name, f.contact_email, f.contact_phone].filter(Boolean).join(" · ") || "—"}</span>],
+              [
+                "Commercial registration",
+                f.cr_number ? (
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span data-no-translate className="font-mono">{f.cr_number}</span>
+                    {f.cr_verified_at ? <Badge tone="green">Verified</Badge> : <Badge tone="amber">Not verified</Badge>}
+                    {can("integration:use") && <Button variant="ghost" onClick={verifyCr}>Verify with Commercial Registry</Button>}
+                  </span>
+                ) : "—",
+              ],
+              ["Notes", <span data-no-translate>{f.notes ?? "—"}</span>],
             ]}
           />
+          <div className="mt-3"><ErrorBox message={crError} /></div>
+          {cr && (
+            <div className={`mt-3 rounded-md border px-3 py-2 text-sm ${cr.found ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
+              {cr.found ? (
+                <span>Commercial Registry (simulated): <span data-no-translate>{cr.legal_name} · {cr.status} · {cr.expiry_date}</span></span>
+              ) : "No company found with this CR number (simulated)."}
+            </div>
+          )}
         </Card>
-        <Card title={`Radiation sources held (${f.sources.length})`}>
+        <Card title="Sources and devices held">
           <Table
             rows={f.sources}
             empty="No sources currently recorded at this facility."
@@ -162,13 +196,13 @@ export function FacilityDetail() {
               { header: "Ref.", cell: (r: any) => <span className="font-mono text-xs">{r.ref_no}</span> },
               { header: "Type", cell: (r: any) => label(r.kind) },
               { header: "Nuclide / model", cell: (r: any) => r.nuclide ?? r.model ?? "—" },
-              { header: "Current activity", cell: (r: any) => fmtActivity(r.current_activity_tbq) },
+              { header: "Current activity", cell: (r: any) => <span data-no-translate>{fmtActivity(r.current_activity_tbq)}</span> },
               { header: "Category", cell: (r: any) => <CategoryBadge category={r.category} /> },
               { header: "Status", cell: (r: any) => <Badge value={r.current_status} /> },
             ]}
           />
         </Card>
-        <Card title="Authorizations">
+        <Card title="Licences">
           <Table
             rows={f.authorizations}
             empty="No authorizations."
@@ -208,6 +242,35 @@ export function FacilityDetail() {
             />
           </Card>
         </div>
+        {f.workers?.length > 0 && (
+          <Card title="Registered workers">
+            <Table
+              rows={f.workers}
+              onRowClick={(r: any) => nav(`/workers/${r.id}`)}
+              columns={[
+                { header: "Ref.", cell: (r: any) => <span className="font-mono text-xs">{r.ref_no}</span> },
+                { header: "Name", cell: (r: any) => <span data-no-translate>{r.full_name}</span> },
+                { header: "Occupation", cell: (r: any) => <span data-no-translate>{r.occupation ?? "—"}</span> },
+                { header: "Class", cell: (r: any) => r.classification },
+              ]}
+            />
+          </Card>
+        )}
+        {f.events?.length > 0 && (
+          <Card title="Radiological events">
+            <Table
+              rows={f.events}
+              onRowClick={(r: any) => nav(`/events/${r.id}`)}
+              columns={[
+                { header: "Ref.", cell: (r: any) => <span className="font-mono text-xs">{r.ref_no}</span> },
+                { header: "Type", cell: (r: any) => label(r.event_type) },
+                { header: "Occurred", cell: (r: any) => fmtDate(r.occurred_at) },
+                { header: "Status", cell: (r: any) => <Badge value={r.status} /> },
+              ]}
+            />
+          </Card>
+        )}
+        <DocumentsPanel entityType="facility" entityId={f.id} />
         {can("audit:read") && <AuditPanel entityType="facility" entityId={f.id} />}
       </div>
       <Modal title="Edit facility" open={editing} onClose={() => setEditing(false)} wide>

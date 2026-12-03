@@ -82,22 +82,42 @@ export function assessSource(
   return { currentActivityTBq: current, aOverD: ratio, category: categoryFromRatio(ratio) };
 }
 
-export const SOURCE_KINDS = ["sealed", "unsealed", "generator"] as const;
+export const SOURCE_KINDS = ["sealed", "unsealed", "generator", "equipment", "instrument", "vehicle"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
 export const SOURCE_KIND_LABELS: Record<SourceKind, string> = {
-  sealed: "Sealed source",
-  unsealed: "Unsealed source",
+  sealed: "Sealed radioactive source",
+  unsealed: "Unsealed radioactive source",
   generator: "Radiation generator (X-ray, accelerator)",
+  equipment: "Associated equipment (container, exposure device)",
+  instrument: "Measuring instrument (survey meter, dosimeter reader)",
+  vehicle: "Transport vehicle",
+};
+
+/** Only sealed and unsealed sources have activity, a nuclide and a security category. */
+export function isRadioactive(kind: string): boolean {
+  return kind === "sealed" || kind === "unsealed";
+}
+
+/** Prefix for each kind's reference number. */
+export const KIND_PREFIX: Record<SourceKind, string> = {
+  sealed: "SRC",
+  unsealed: "USS",
+  generator: "GEN",
+  equipment: "EQP",
+  instrument: "INST",
+  vehicle: "VEH",
 };
 
 export const SOURCE_STATUSES = [
+  "imported",
   "in_use",
   "in_storage",
   "disused",
   "transferred",
   "exported",
   "disposed",
+  "decommissioned",
   "lost",
   "stolen",
   "recovered",
@@ -106,5 +126,25 @@ export type SourceStatus = (typeof SOURCE_STATUSES)[number];
 
 /** Statuses that mean the source is out of regulatory control and needs urgent attention. */
 export const OUT_OF_CONTROL: SourceStatus[] = ["lost", "stolen"];
-/** Statuses that end the source's life in this register. */
-export const TERMINAL_SOURCE: SourceStatus[] = ["exported", "disposed"];
+/** Statuses that end the item's life in this register ("left service"). */
+export const TERMINAL_SOURCE: SourceStatus[] = ["exported", "disposed", "decommissioned"];
+/** Statuses that require the facility holding the item. */
+export const NEEDS_FACILITY: SourceStatus[] = ["in_use", "in_storage", "disused", "recovered"];
+
+/**
+ * Security level for sealed sources by category (graded approach): A for Category 1, B for 2, C for 3.
+ * Categories 4 and 5 need prudent management only.
+ */
+export type SecurityLevel = "A" | "B" | "C" | "prudent";
+export function securityLevel(category: number | null | undefined): SecurityLevel | null {
+  if (!category) return null;
+  if (category === 1) return "A";
+  if (category === 2) return "B";
+  if (category === 3) return "C";
+  return "prudent";
+}
+
+/** Manual override wins over the computed category, but both are kept for transparency. */
+export function effectiveCategory(computed: number | null | undefined, override: number | null | undefined): number | null {
+  return override ?? computed ?? null;
+}

@@ -1,9 +1,8 @@
 import bcrypt from "bcryptjs";
 import { Router } from "express";
 import { z } from "zod";
-import { permissionsFor } from "@radreg/shared";
 import { audit } from "../audit";
-import { COOKIE, issueSession, requireUser } from "../auth";
+import { COOKIE, issueSession, loadSessionUser, requireUser } from "../auth";
 import { pool } from "../db";
 import { h, HttpError } from "../http";
 
@@ -42,9 +41,9 @@ authRouter.post(
     }
     failures.delete(email);
     issueSession(res, user.id);
-    req.user = { id: user.id, email: user.email, full_name: user.full_name, role: user.role };
+    req.user = await loadSessionUser(user.id);
     await audit(pool, req, "login", "user", { id: user.id, ref: user.email });
-    res.json({ user: req.user, permissions: permissionsFor(user.role) });
+    res.json({ user: req.user });
   }),
 );
 
@@ -54,5 +53,5 @@ authRouter.post("/logout", (_req, res) => {
 });
 
 authRouter.get("/me", requireUser, (req, res) => {
-  res.json({ user: req.user, permissions: permissionsFor(req.user!.role) });
+  res.json({ user: req.user });
 });

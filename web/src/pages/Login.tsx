@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Logo } from "../components/Logo";
 import { Button, ErrorBox, Field, Input } from "../components/ui";
+import { LanguageToggle } from "../i18n";
 import { useSession } from "../session";
 
 export function LoginPage() {
@@ -15,11 +16,15 @@ export function LoginPage() {
       <div className="w-full max-w-sm rounded-xl bg-white p-7 shadow-2xl">
         <div className="mb-6 flex items-center gap-3">
           <Logo size={40} />
-          <div>
+          <div className="flex-1">
             <h1 className="text-xl font-semibold tracking-tight text-slate-900">RadReg</h1>
-            <p className="text-xs text-slate-500">Radiation source regulatory register</p>
+            <p className="text-xs text-slate-500">National register of radiation sources and devices</p>
           </div>
+          <LanguageToggle className="self-start text-brand-700" />
         </div>
+        <p className="-mt-2 mb-6 border-s-2 border-brand-600 ps-3 text-sm italic text-slate-600">
+          Protecting people, the public, workers and the environment from radiation hazards.
+        </p>
         <form
           className="space-y-4"
           onSubmit={async (e) => {

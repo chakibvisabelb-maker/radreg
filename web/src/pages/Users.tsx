@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { ROLE_LABELS, ROLES, type Role } from "@radreg/shared";
 import { api, fmtDate, useApi } from "../api";
 import { Badge, Button, Card, ErrorBox, Field, Form, Input, Loading, Modal, PageHeader, Select, Table } from "../components/ui";
 import { useSession } from "../session";
 
-const roleOptions = ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }));
+function useRoleOptions() {
+  const { data } = useApi<any[]>("/roles");
+  return (data ?? []).map((r) => ({ value: r.key, label: r.name }));
+}
 
 export function UsersPage() {
   const { user: me } = useSession();
@@ -27,12 +29,12 @@ export function UsersPage() {
           <Table
             rows={data ?? []}
             columns={[
-              { header: "Name", cell: (u) => <span className="font-medium">{u.full_name}{u.id === me!.id && <span className="ml-1 text-xs text-slate-400">(you)</span>}</span> },
-              { header: "Email", cell: (u) => u.email },
-              { header: "Role", cell: (u) => ROLE_LABELS[u.role as Role] },
+              { header: "Name", cell: (u) => <span className="font-medium"><span data-no-translate>{u.full_name}</span>{u.id === me!.id && <span className="ms-1 text-xs text-slate-400">(you)</span>}</span> },
+              { header: "Email", cell: (u) => <span data-no-translate>{u.email}</span> },
+              { header: "Role", cell: (u) => u.role_name },
               { header: "Status", cell: (u) => <Badge tone={u.active ? "green" : "slate"}>{u.active ? "Active" : "Deactivated"}</Badge> },
               { header: "Created", cell: (u) => fmtDate(u.created_at) },
-              { header: "", cell: (u) => <Button variant="ghost" onClick={() => setEditing(u)}>Edit</Button>, className: "text-right" },
+              { header: "", cell: (u) => <Button variant="ghost" onClick={() => setEditing(u)}>Edit</Button>, className: "text-end" },
             ]}
           />
         )}
@@ -48,18 +50,19 @@ export function UsersPage() {
 }
 
 function UserForm({ initial, onSaved, onCancel }: { initial?: any; onSaved: () => void; onCancel: () => void }) {
-  const [v, setV] = useState<any>(initial ? { ...initial, password: "" } : { email: "", full_name: "", role: "viewer", password: "", active: true });
+  const roleOptions = useRoleOptions();
+  const [v, setV] = useState<any>(initial ? { ...initial, national_id: initial.national_id ?? "", password: "" } : { email: "", full_name: "", national_id: "", role: "viewer", password: "", active: true });
   const set = (k: string) => (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value });
   return (
     <Form
       onCancel={onCancel}
       onSubmit={async () => {
         if (initial) {
-          const body: any = { full_name: v.full_name, role: v.role, active: v.active };
+          const body: any = { full_name: v.full_name, national_id: v.national_id, role: v.role, active: v.active };
           if (v.password) body.password = v.password;
           await api(`/users/${initial.id}`, { method: "PATCH", body });
         } else {
-          await api("/users", { body: { email: v.email, full_name: v.full_name, role: v.role, password: v.password } });
+          await api("/users", { body: { email: v.email, full_name: v.full_name, national_id: v.national_id, role: v.role, password: v.password } });
         }
         onSaved();
       }}
@@ -67,8 +70,11 @@ function UserForm({ initial, onSaved, onCancel }: { initial?: any; onSaved: () =
       <Field label="Full name *" wide>
         <Input required value={v.full_name} onChange={set("full_name")} />
       </Field>
-      <Field label="Email *" wide>
+      <Field label="Email *">
         <Input type="email" required disabled={!!initial} value={v.email} onChange={set("email")} />
+      </Field>
+      <Field label="National ID" hint="Used for sign-in through the national identity service.">
+        <Input value={v.national_id} onChange={set("national_id")} />
       </Field>
       <Field label="Role *">
         <Select options={roleOptions} value={v.role} onChange={set("role")} />

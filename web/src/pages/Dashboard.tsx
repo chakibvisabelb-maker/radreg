@@ -4,6 +4,16 @@ import { fmtDate, todayIso, useApi } from "../api";
 import { Badge, Card, Empty, ErrorBox, Loading, PageHeader } from "../components/ui";
 import { useSession } from "../session";
 
+const ALERT_LABELS: Record<string, string> = {
+  out_of_control: "Lost or stolen",
+  unlicensed: "Not covered by a licence",
+  calibration: "Calibration due",
+  licence_expiry: "Licence expiry",
+  event: "Open high-severity event",
+  dose: "Dose level",
+  inspection_due: "Inspection overdue",
+};
+
 export function DashboardPage() {
   const { user } = useSession();
   const { data, error, loading } = useApi("/dashboard");
@@ -14,9 +24,11 @@ export function DashboardPage() {
   const stats: [string, number, string][] = [
     ["Facilities in operation", d.counts.facilities, "/facilities"],
     ["Sources under control", d.counts.sources, "/sources"],
-    ["Valid authorizations", d.counts.valid_authorizations, "/authorizations"],
+    ["Valid licences", d.counts.valid_authorizations, "/authorizations"],
     ["Inspections, last 12 months", d.counts.inspections_12m, "/inspections"],
     ["Open enforcement actions", d.counts.open_enforcement, "/enforcement"],
+    ["Registered workers", d.counts.workers, "/workers"],
+    ["Open radiological events", d.counts.open_events, "/events"],
   ];
   const cats = ["1", "2", "3", "4", "5"];
   const maxCat = Math.max(1, ...cats.map((c) => d.byCategory[c]));
@@ -25,26 +37,24 @@ export function DashboardPage() {
     <>
       <PageHeader title={`Good day, ${user!.full_name.split(" ")[0]}`} subtitle={`Regulatory overview for ${fmtDate(today)}`} />
 
-      {d.outOfControl.length > 0 && (
-        <div className="mb-6 rounded-lg border border-red-300 bg-red-50 p-4">
-          <div className="text-sm font-semibold text-red-800">Sources out of regulatory control</div>
-          <ul className="mt-2 space-y-1 text-sm text-red-800">
-            {d.outOfControl.map((s: any) => (
-              <li key={s.id}>
-                <Link to={`/sources/${s.id}`} className="font-medium underline">
-                  {s.ref_no}
-                </Link>{" "}
-                ({s.nuclide}) reported <strong>{s.status}</strong> on {fmtDate(s.status_date)}
+      {d.alerts.length > 0 && (
+        <Card title={`Alerts (${d.alerts.length})`} className="mb-6">
+          <ul className="divide-y divide-slate-100 text-sm">
+            {d.alerts.map((a: any, n: number) => (
+              <li key={n} className="flex flex-wrap items-center gap-2 py-2">
+                <Badge tone={a.level === "critical" ? "red" : a.level === "warning" ? "amber" : "slate"}>{ALERT_LABELS[a.kind] ?? a.kind}</Badge>
+                <Link to={a.link} className="font-mono text-xs text-brand-700 hover:underline" data-no-translate>{a.ref}</Link>
+                <span className="text-slate-600" data-no-translate>{a.message}</span>
               </li>
             ))}
           </ul>
-        </div>
+        </Card>
       )}
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="mb-6 grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
         {stats.map(([title, n, to]) => (
           <Link key={title} to={to} className="rounded-lg border border-slate-200 bg-white p-4 shadow-xs hover:border-brand-600">
-            <div className="text-2xl font-semibold text-slate-900">{n}</div>
+            <div className="text-2xl font-semibold text-slate-900" data-no-translate>{n}</div>
             <div className="mt-1 text-xs text-slate-500">{title}</div>
           </Link>
         ))}
@@ -145,7 +155,7 @@ export function DashboardPage() {
                 <div className="h-4 flex-1 rounded bg-slate-100">
                   <div className="h-4 rounded bg-brand-600" style={{ width: `${(d.byCategory[c] / maxCat) * 100}%` }} />
                 </div>
-                <div className="w-8 text-right font-medium">{d.byCategory[c]}</div>
+                <div className="w-8 text-end font-medium">{d.byCategory[c]}</div>
               </div>
             ))}
             {d.byCategory.unassessed > 0 && <div className="text-xs text-slate-500">{d.byCategory.unassessed} source(s) not assessed (nuclide missing from reference table).</div>}

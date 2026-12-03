@@ -31,6 +31,7 @@ export const ENFORCEMENT_TYPES = [
   "fine",
   "suspension_order",
   "revocation",
+  "facility_closure",
 ] as const;
 export const ENFORCEMENT_STATUSES = ["open", "complied", "escalated", "closed"] as const;
 
@@ -41,6 +42,30 @@ export function inspectionIntervalMonths(highestCategory: number | null): number
   if (highestCategory === 2) return 24;
   if (highestCategory === 3) return 36;
   return 60;
+}
+
+/** Practices with a higher potential for exposure are inspected at least every two years, whatever the source category. */
+export const HIGH_RISK_PRACTICES = ["Industrial radiography", "Radiotherapy", "Irradiator", "Well logging", "Nuclear medicine"];
+
+/** Interval combining source category and practice: the stricter of the two wins. */
+export function riskIntervalMonths(highestCategory: number | null, practice: string | null | undefined): number {
+  const byCategory = inspectionIntervalMonths(highestCategory);
+  const byPractice = practice && HIGH_RISK_PRACTICES.includes(practice) ? 24 : 60;
+  return Math.min(byCategory, byPractice);
+}
+
+export function addMonths(isoDate: string, months: number): string {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  return d.toISOString().slice(0, 10);
+}
+
+export const CHECKLIST_RESULTS = ["compliant", "non_compliant", "not_applicable"] as const;
+export type ChecklistResult = (typeof CHECKLIST_RESULTS)[number];
+export interface ChecklistItem {
+  id: string;
+  section: string;
+  text: string;
 }
 
 /** A finding is overdue when still open after its due date. */

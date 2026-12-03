@@ -7,26 +7,91 @@ import {
   checkTransition,
   decayedActivity,
   effectiveStatus,
+  canDerive,
+  isValidOn,
+  doseLevel,
+  effectiveCategory,
+  fiveYearTotal,
   inspectionIntervalMonths,
   isOverdue,
+  isRadioactive,
+  riskIntervalMonths,
+  securityLevel,
 } from "./index";
 
 describe("permissions", () => {
-  it("gives viewers no write rights", () => {
-    expect(can("viewer", "facility:write")).toBe(false);
-    expect(can("viewer", "audit:read")).toBe(false);
+  it("grants only the permissions a role holds", () => {
+    expect(can(["facility:write"], "facility:write")).toBe(true);
+    expect(can(["facility:write"], "authorization:decide")).toBe(false);
   });
-  it("separates inspection and licensing duties", () => {
-    expect(can("inspector", "authorization:decide")).toBe(false);
-    expect(can("licensing_officer", "inspection:write")).toBe(false);
-    expect(can("licensing_officer", "authorization:decide")).toBe(true);
+  it("denies a missing or empty permission list", () => {
+    expect(can(null, "facility:write")).toBe(false);
+    expect(can(undefined, "facility:write")).toBe(false);
+    expect(can([], "audit:read")).toBe(false);
   });
-  it("lets only admins manage users and read the audit log", () => {
-    expect(can("admin", "user:manage")).toBe(true);
-    expect(can("registry_officer", "user:manage")).toBe(false);
-    expect(can("admin", "audit:read")).toBe(true);
+});
+
+describe("licence lifecycle", () => {
+  const base = { createdBy: "alice", actorId: "bob", canWrite: true, canDecide: true };
+  it("renews or amends only an approved licence with nothing already in progress", () => {
+    expect(canDerive("renewal", "approved", false).ok).toBe(true);
+    expect(canDerive("amendment", "approved", true).ok).toBe(false);
+    expect(canDerive("renewal", "draft", false).ok).toBe(false);
+    expect(canDerive("renewal", "superseded", false).ok).toBe(false);
   });
-  it("denies a missing role", () => expect(can(null, "facility:write")).toBe(false));
+  it("treats withdrawing an issued licence as a decision that needs a reason", () => {
+    expect(checkTransition("withdraw", { ...base, status: "approved" }).ok).toBe(false);
+    expect(checkTransition("withdraw", { ...base, status: "approved", canDecide: false, comment: "Holder request" }).ok).toBe(false);
+    expect(checkTransition("withdraw", { ...base, status: "approved", comment: "Holder request" })).toEqual({ ok: true, to: "withdrawn" });
+    expect(checkTransition("withdraw", { ...base, status: "draft", canDecide: false })).toEqual({ ok: true, to: "withdrawn" });
+  });
+});
+
+describe("licence validity", () => {
+  const t = "2026-12-03";
+  it("is valid only inside its period while approved", () => {
+    expect(isValidOn({ status: "approved", validFrom: "2026-01-01", validUntil: "2027-01-01" }, t)).toBe(true);
+    expect(isValidOn({ status: "approved", validFrom: "2026-01-01", validUntil: "2026-12-02" }, t)).toBe(false);
+    expect(isValidOn({ status: "suspended", validFrom: "2026-01-01", validUntil: "2027-01-01" }, t)).toBe(false);
+  });
+  it("keeps a superseded licence valid until its replacement starts", () => {
+    expect(isValidOn({ status: "superseded", validFrom: "2026-01-01", validUntil: "2027-01-01", replacementStarts: "2027-01-01" }, t)).toBe(true);
+    expect(isValidOn({ status: "superseded", validFrom: "2026-01-01", validUntil: "2027-01-01", replacementStarts: "2026-11-01" }, t)).toBe(false);
+  });
+});
+
+describe("devices and security", () => {
+  it("lets a justified manual category replace the computed one", () => {
+    expect(effectiveCategory(4, null)).toBe(4);
+    expect(effectiveCategory(4, 2)).toBe(2);
+    expect(effectiveCategory(null, 3)).toBe(3);
+  });
+  it("assigns security levels by category", () => {
+    expect(securityLevel(1)).toBe("A");
+    expect(securityLevel(2)).toBe("B");
+    expect(securityLevel(3)).toBe("C");
+    expect(securityLevel(5)).toBe("prudent");
+    expect(securityLevel(null)).toBeNull();
+  });
+  it("only sealed and unsealed sources are radioactive", () => {
+    expect(isRadioactive("sealed")).toBe(true);
+    expect(isRadioactive("vehicle")).toBe(false);
+    expect(isRadioactive("generator")).toBe(false);
+  });
+});
+
+describe("occupational doses", () => {
+  it("grades annual doses against the investigation level and limits", () => {
+    expect(doseLevel({ effective: 2, skin: 0, lens: 0 })).toBe("normal");
+    expect(doseLevel({ effective: 7, skin: 0, lens: 0 })).toBe("investigation");
+    expect(doseLevel({ effective: 25, skin: 0, lens: 0 })).toBe("above_average_limit");
+    expect(doseLevel({ effective: 3, skin: 0, lens: 21 })).toBe("above_average_limit");
+    expect(doseLevel({ effective: 51, skin: 0, lens: 0 })).toBe("above_annual_limit");
+    expect(doseLevel({ effective: 1, skin: 600, lens: 0 })).toBe("above_annual_limit");
+  });
+  it("sums the five years ending in the given year", () => {
+    expect(fiveYearTotal({ 2020: 50, 2021: 10, 2025: 5, 2026: 1 }, 2026)).toBe(6);
+  });
 });
 
 describe("authorization workflow", () => {
@@ -65,7 +130,7 @@ describe("authorization workflow", () => {
   it("offers only the actions valid for a state", () => {
     expect(availableActions("draft").sort()).toEqual(["submit", "withdraw"]);
     expect(availableActions("rejected")).toEqual([]);
-    expect(availableActions("suspended").sort()).toEqual(["reinstate", "revoke"]);
+    expect(availableActions("suspended").sort()).toEqual(["reinstate", "revoke", "withdraw"]);
   });
 
   it("shows approved authorizations past their end date as expired", () => {
@@ -109,6 +174,11 @@ describe("inspections", () => {
   it("inspects higher-risk facilities more often", () => {
     expect(inspectionIntervalMonths(1)).toBeLessThan(inspectionIntervalMonths(3));
     expect(inspectionIntervalMonths(null)).toBe(60);
+  });
+  it("shortens the interval for high-risk practices even with low-category sources", () => {
+    expect(riskIntervalMonths(4, "Industrial radiography")).toBe(24);
+    expect(riskIntervalMonths(1, "Industrial radiography")).toBe(12);
+    expect(riskIntervalMonths(5, "Dental radiology")).toBe(60);
   });
   it("flags open findings past their due date", () => {
     expect(isOverdue("open", "2026-01-01", "2026-02-01")).toBe(true);
