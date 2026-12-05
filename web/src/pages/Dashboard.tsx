@@ -3,6 +3,7 @@ import { AUTH_TYPE_LABELS, label, type AuthType } from "@radreg/shared";
 import { fmtDate, todayIso, useApi } from "../api";
 import { Badge, Card, Empty, ErrorBox, Loading, PageHeader } from "../components/ui";
 import { useSession } from "../session";
+import { NotificationInbox } from "./Processes";
 
 const ALERT_LABELS: Record<string, string> = {
   out_of_control: "Lost or stolen",
@@ -36,6 +37,9 @@ export function DashboardPage() {
   return (
     <>
       <PageHeader title={`Good day, ${user!.full_name.split(" ")[0]}`} subtitle={`Regulatory overview for ${fmtDate(today)}`} />
+      <div className="mb-6">
+        <NotificationInbox />
+      </div>
 
       {d.alerts.length > 0 && (
         <Card title={`Alerts (${d.alerts.length})`} className="mb-6">

@@ -14,16 +14,27 @@ export const AUTH_STATUSES = [
 ] as const;
 export type AuthStatus = (typeof AUTH_STATUSES)[number];
 
+/** Built-in process types. The full catalogue (with services) lives in the request_types table. */
 export const AUTH_TYPES = ["registration", "use_licence", "import", "export", "transfer", "disposal"] as const;
-export type AuthType = (typeof AUTH_TYPES)[number];
+export type AuthType = string;
 
-export const AUTH_TYPE_LABELS: Record<AuthType, string> = {
+export const AUTH_TYPE_LABELS: Record<string, string> = {
   registration: "Registration",
-  use_licence: "Licence to use / possess",
-  import: "Import authorization",
-  export: "Export authorization",
-  transfer: "Transfer authorization",
-  disposal: "Disposal authorization",
+  use_licence: "Institutional authorization",
+  import: "Authorization of import",
+  export: "Authorization of export",
+  transfer: "Authorization of transfer",
+  transport: "Authorization of transport",
+  vehicle: "Authorization of vehicle",
+  worker: "Authorization of worker",
+  disposal: "Authorization of disposal",
+  service_calibration: "Service - Calibration",
+  service_consultancy: "Service - Consultancy",
+  service_import_export: "Service - Import Export",
+  service_maintenance_qc: "Service - Maintenance and Quality Control",
+  service_dose_monitoring: "Service - Personal Dose Monitoring",
+  service_waste_management: "Service - Radioactive Waste Management",
+  service_worker_training: "Service - Worker Training in Radiation",
 };
 
 /** Renewal and amendment are new applications linked to the licence they replace. */

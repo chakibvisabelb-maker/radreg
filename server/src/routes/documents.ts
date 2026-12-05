@@ -5,6 +5,7 @@ import { audit } from "../audit";
 import { requirePermission, requireUser } from "../auth";
 import { pool, tx } from "../db";
 import { h, HttpError } from "../http";
+import { notify } from "../notify";
 
 export const documentsRouter = Router();
 
@@ -32,13 +33,41 @@ export async function uploadRules(): Promise<{ allowed_types: string[]; max_mb: 
   return rows[0]?.value ?? { allowed_types: ["pdf"], max_mb: 10 };
 }
 
+// File library: every document in the system, plus reference files uploaded straight to the library.
+documentsRouter.get(
+  "/library",
+  requireUser,
+  h(async (req, res) => {
+    const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    const type = typeof req.query.entity_type === "string" && req.query.entity_type ? req.query.entity_type : null;
+    const { rows } = await pool.query(
+      `select d.id, d.entity_type, d.entity_id, d.filename, d.extension, d.size_bytes, d.created_at, d.title, d.category,
+              d.requirement_key, d.review_status, u.full_name as uploaded_by_name,
+              coalesce(f.ref_no, s.ref_no, a.ref_no, i.ref_no, e.ref_no, w.ref_no, ev.ref_no) as entity_ref
+       from documents d left join users u on u.id = d.uploaded_by
+       left join facilities f on d.entity_type = 'facility' and f.id = d.entity_id
+       left join sources s on d.entity_type = 'source' and s.id = d.entity_id
+       left join authorizations a on d.entity_type = 'authorization' and a.id = d.entity_id
+       left join inspections i on d.entity_type = 'inspection' and i.id = d.entity_id
+       left join enforcement_actions e on d.entity_type = 'enforcement' and e.id = d.entity_id
+       left join workers w on d.entity_type = 'worker' and w.id = d.entity_id
+       left join radiological_events ev on d.entity_type = 'event' and ev.id = d.entity_id
+       where ($1 = '' or d.filename ilike '%' || $1 || '%' or d.title ilike '%' || $1 || '%' or d.category ilike '%' || $1 || '%')
+         and ($2::text is null or d.entity_type = $2)
+       order by d.created_at desc limit 500`,
+      [q, type],
+    );
+    res.json(rows);
+  }),
+);
+
 documentsRouter.get(
   "/",
   requireUser,
   h(async (req, res) => {
     const { entity_type, entity_id } = z.object({ entity_type: z.string(), entity_id: z.string().uuid() }).parse(req.query);
     const { rows } = await pool.query(
-      `select d.id, d.filename, d.extension, d.size_bytes, d.created_at, u.full_name as uploaded_by_name
+      `select d.id, d.filename, d.extension, d.size_bytes, d.created_at, d.requirement_key, d.review_status, d.review_note, u.full_name as uploaded_by_name
        from documents d left join users u on u.id = d.uploaded_by
        where d.entity_type = $1 and d.entity_id = $2 order by d.created_at desc`,
       [entity_type, entity_id],
@@ -53,11 +82,21 @@ documentsRouter.post(
   requirePermission("document:upload"),
   express.raw({ type: "*/*", limit: "100mb" }),
   h(async (req, res) => {
-    const { entity_type, entity_id, filename } = z
-      .object({ entity_type: z.string(), entity_id: z.string().uuid(), filename: z.string().trim().min(1).max(200) })
+    const { entity_type, entity_id, filename, requirement_key, title, category } = z
+      .object({
+        entity_type: z.string(),
+        entity_id: z.string().uuid().optional(),
+        filename: z.string().trim().min(1).max(200),
+        requirement_key: z.string().regex(/^[a-z][a-z0-9_]{1,40}$/).optional(),
+        title: z.string().trim().max(300).optional(),
+        category: z.string().trim().max(100).optional(),
+      })
       .parse(req.query);
+    const isLibrary = entity_type === "library";
     const table = ENTITY_TABLES[entity_type];
-    if (!table) throw new HttpError(400, "Documents cannot be attached to this kind of record.");
+    if (!table && !isLibrary) throw new HttpError(400, "Documents cannot be attached to this kind of record.");
+    if (!isLibrary && !entity_id) throw new HttpError(400, "entity_id is required.");
+    if (requirement_key && entity_type !== "authorization") throw new HttpError(400, "Required documents belong to an application.");
     const content = req.body as Buffer;
     if (!Buffer.isBuffer(content) || content.length === 0) throw new HttpError(400, "The file is empty.");
 
@@ -74,15 +113,28 @@ documentsRouter.post(
     }
 
     const doc = await tx(async (db) => {
-      const exists = await db.query(`select ref_no from ${table} where id = $1`, [entity_id]);
-      if (!exists.rowCount) throw new HttpError(404, "The record to attach to was not found.");
+      let ref: string | null = "library";
+      if (!isLibrary) {
+        const exists = await db.query(`select * from ${table} where id = $1`, [entity_id]);
+        if (!exists.rowCount) throw new HttpError(404, "The record to attach to was not found.");
+        ref = exists.rows[0].ref_no;
+        if (requirement_key) {
+          const a = exists.rows[0];
+          const rt = (await db.query("select required_documents from request_types where key = $1", [a.auth_type])).rows[0];
+          if (!rt.required_documents.some((d: { key: string }) => d.key === requirement_key)) throw new HttpError(400, "This document is not a requirement of the application type.");
+          if (!["draft", "submitted", "under_review"].includes(a.status)) throw new HttpError(409, "Required documents can only be added before the decision.");
+        }
+      }
       const sha256 = createHash("sha256").update(content).digest("hex");
       const { rows } = await db.query(
-        `insert into documents (entity_type, entity_id, filename, extension, mime, size_bytes, sha256, content, uploaded_by)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id, filename, extension, size_bytes, sha256, created_at`,
-        [entity_type, entity_id, filename, extension, type.mime, content.length, sha256, content, req.user!.id],
+        `insert into documents (entity_type, entity_id, filename, extension, mime, size_bytes, sha256, content, uploaded_by, requirement_key, title, category)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id, filename, extension, size_bytes, sha256, created_at, requirement_key, review_status`,
+        [entity_type, isLibrary ? null : entity_id, filename, extension, type.mime, content.length, sha256, content, req.user!.id, requirement_key ?? null, title || null, category || null],
       );
-      await audit(db, req, "create", "document", { id: entity_id, ref: exists.rows[0].ref_no }, undefined, { ...rows[0], attached_to: entity_type });
+      await audit(db, req, "create", "document", { id: entity_id ?? rows[0].id, ref }, undefined, { ...rows[0], attached_to: entity_type });
+      if (entity_type === "authorization" && requirement_key) {
+        await notify(db, req, { category: "validation", title: `${ref}: document uploaded for verification`, body: filename, entity_type, entity_id, ref });
+      }
       return rows[0];
     });
     res.status(201).json(doc);

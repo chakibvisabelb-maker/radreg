@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AUTH_TYPE_LABELS, isRadioactive, label, NUCLIDES, SOURCE_KIND_LABELS, SOURCE_KINDS, SOURCE_STATUSES, type AuthType } from "@radreg/shared";
 import { api, fmtActivity, fmtDate, fmtDateTime, todayIso, useApi } from "../api";
 import {
@@ -32,7 +32,14 @@ export function SourcesPage() {
   const nav = useNavigate();
   const [q, setQ] = useState("");
   const dq = useDebounced(q);
-  const [kind, setKind] = useState("");
+  const [kindParams, setKindParams] = useSearchParams();
+  const kind = kindParams.get("kind") ?? "";
+  const setKind = (k: string) => {
+    const next = new URLSearchParams(kindParams);
+    if (k) next.set("kind", k);
+    else next.delete("kind");
+    setKindParams(next);
+  };
   const { data, error, loading, reload } = useApi<any[]>(`/sources?q=${encodeURIComponent(dq)}&kind=${kind}`);
   const [open, setOpen] = useState(false);
 

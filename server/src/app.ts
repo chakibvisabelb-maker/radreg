@@ -18,6 +18,16 @@ import { reportsRouter } from "./routes/reports";
 import { checklistsRouter, integrationsRouter, settingsRouter } from "./routes/settings";
 import { rolesRouter, usersRouter } from "./routes/users";
 import { dosesRouter, workersRouter } from "./routes/workers";
+import {
+  departmentsRouter,
+  eventWorkersRouter,
+  followUpsRouter,
+  lookupsRouter,
+  notificationsRouter,
+  qualificationsRouter,
+  requestTypesRouter,
+  statisticsRouter,
+} from "./routes/processes";
 
 export function createApp() {
   const app = express();
@@ -49,6 +59,14 @@ export function createApp() {
   app.use("/api/enforcement", enforcementRouter);
   app.use("/api/dashboard", dashboardRouter);
   app.use("/api/audit", auditRouter);
+  app.use("/api/request-types", requestTypesRouter);
+  app.use("/api/lookups", lookupsRouter);
+  app.use("/api/notifications", notificationsRouter);
+  app.use("/api/follow-ups", followUpsRouter);
+  app.use("/api/departments", departmentsRouter);
+  app.use("/api/qualifications", qualificationsRouter);
+  app.use("/api/event-workers", eventWorkersRouter);
+  app.use("/api/statistics", statisticsRouter);
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 
   // In production the API also serves the built web app (one service, one address).

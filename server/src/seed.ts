@@ -1,5 +1,5 @@
 // Demo data for local development. All organisations, people and serial numbers are fictional.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import type pg from "pg";
 import { KIND_PREFIX, type SourceKind } from "@radreg/shared";
@@ -86,7 +86,7 @@ async function main() {
 
     // Authorizations in different workflow stages.
     const auth = async (v: Record<string, unknown>, sources: { id: string }[], events: [string, string | null, string, string | null, string][], startDaysAgo = 0) => {
-      const prefix = v.auth_type === "import" ? "IMP" : v.auth_type === "export" ? "EXP" : "AUTH";
+      const prefix = (await db.query("select prefix from request_types where key = $1", [v.auth_type])).rows[0].prefix;
       const code = v.status === "approved" ? randomBytes(12).toString("base64url") : null;
       const a = await insert(db, "authorizations", { ...v, verification_code: code, ref_no: await nextRef(db, prefix, true) });
       for (const s of sources) await insert(db, "authorization_sources", { authorization_id: a.id, source_id: s.id });
@@ -98,7 +98,7 @@ async function main() {
       }
       return a;
     };
-    await auth(
+    const a1 = await auth(
       { facility_id: f1.id, auth_type: "use_licence", practice: "Industrial radiography", scope: "Use of Ir-192 and Se-75 exposure devices on site and in the field.", conditions: "Two qualified radiographers per field job. Annual leak test.", status: "approved", valid_from: day(-300), valid_until: day(45), created_by: lic1.id, assigned_officer: lic1.id, decided_by: lic2.id, decided_at: new Date(Date.now() - 300 * 864e5) },
       [s1, s2],
       [["create", null, "draft", null, lic1.id], ["submit", "draft", "submitted", null, lic1.id], ["start_review", "submitted", "under_review", null, lic1.id], ["approve", "under_review", "approved", "Safety assessment satisfactory.", lic2.id]],
@@ -110,24 +110,67 @@ async function main() {
       [["create", null, "draft", null, lic2.id], ["submit", "draft", "submitted", null, lic2.id], ["start_review", "submitted", "under_review", null, lic2.id], ["approve", "under_review", "approved", null, lic1.id]],
       809,
     );
-    await auth(
+    const a3 = await auth(
       { facility_id: f3.id, auth_type: "registration", practice: "Industrial gauging", scope: "Two fixed Cs-137 level gauges.", status: "under_review", created_by: lic1.id, assigned_officer: lic2.id },
       [s5, s6],
       [["create", null, "draft", null, lic1.id], ["submit", "draft", "submitted", null, lic1.id], ["start_review", "submitted", "under_review", null, lic2.id]],
       20,
     );
-    await auth(
+    const a4 = await auth(
       { facility_id: f4.id, auth_type: "import", practice: "Nuclear medicine", scope: "Import of I-125 seeds, up to 2 GBq per shipment.", status: "submitted", created_by: lic2.id },
       [s7],
       [["create", null, "draft", null, lic2.id], ["submit", "draft", "submitted", null, lic2.id]],
       8,
     );
-    await auth(
+    const a5 = await auth(
       { facility_id: f5.id, auth_type: "use_licence", practice: "Well logging", scope: "Am-241/Be and Cs-137 logging tools.", status: "draft", created_by: lic1.id },
       [s8, s9],
       [["create", null, "draft", null, lic1.id]],
       2,
     );
+
+    // Import authorization for the Ir-192 that came in through the port, with its follow-up action.
+    const aImp = await auth(
+      { facility_id: f1.id, auth_type: "import", practice: "Industrial radiography", scope: "Import of one Ir-192 radiography source, up to 2 TBq.", counterpart: "Acme Isotopes (exporter)", status: "approved", valid_from: day(-30), valid_until: day(60), created_by: lic1.id, decided_by: lic2.id, decided_at: new Date(Date.now() - 30 * 864e5) },
+      [s11],
+      [["create", null, "draft", null, lic1.id], ["submit", "draft", "submitted", null, lic1.id], ["start_review", "submitted", "under_review", null, lic2.id], ["approve", "under_review", "approved", null, lic2.id]],
+      40,
+    );
+    const fu = await insert(db, "follow_up_actions", { ref_no: await nextRef(db, "FUA", true), authorization_id: aImp.id, kind: "import", action_date: day(-5), reference: "CD-2026-118455", counterpart: "Acme Isotopes (exporter)", notes: "Received at Hamad Port; package intact.", status: "completed", created_by: registry.id });
+    await insert(db, "follow_up_items", { follow_up_id: fu.id, source_id: s11.id });
+    // A temporary transfer authorization still being prepared (draft).
+    await auth(
+      { facility_id: f1.id, auth_type: "transfer", practice: "Industrial radiography", to_facility_id: f5.id, transfer_type: "temporary", return_due: day(40), scope: "Temporary loan of the Se-75 camera for a pipeline job.", status: "draft", created_by: lic1.id },
+      [s2],
+      [["create", null, "draft", null, lic1.id]],
+      1,
+    );
+
+    // Workflow assignments and required documents for the applications under way.
+    await insert(db, "authorization_assignments", { authorization_id: a3.id, step: "verification", assignee: lic2.id, due_date: day(5), assigned_by: lic1.id });
+    await insert(db, "authorization_assignments", { authorization_id: a3.id, step: "decision", assignee: admin.id, due_date: day(12), assigned_by: lic1.id });
+    await insert(db, "authorization_assignments", { authorization_id: a4.id, step: "verification", assignee: lic1.id, due_date: day(3), assigned_by: lic2.id });
+    await insert(db, "authorization_assignments", { authorization_id: a4.id, step: "decision", assignee: lic1.id, due_date: day(10), assigned_by: lic2.id });
+    const pdf = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+    const doc = (v: Record<string, unknown>) =>
+      insert(db, "documents", { extension: "pdf", mime: "application/pdf", size_bytes: pdf.length, sha256: createHash("sha256").update(pdf).digest("hex"), content: pdf, uploaded_by: lic1.id, ...v });
+    const reqDocs = (key: string) => db.query("select required_documents from request_types where key = $1", [key]).then((r) => r.rows[0].required_documents as { key: string; label: string }[]);
+    for (const d of await reqDocs("registration")) {
+      await doc({ entity_type: "authorization", entity_id: a3.id, filename: `${d.key}.pdf`, requirement_key: d.key, review_status: d.key === "device_certificate" ? "pending" : "verified", reviewed_by: d.key === "device_certificate" ? null : lic2.id, reviewed_at: d.key === "device_certificate" ? null : new Date() });
+    }
+    for (const d of await reqDocs("import")) {
+      await doc({ entity_type: "authorization", entity_id: a4.id, filename: `${d.key}.pdf`, requirement_key: d.key });
+    }
+    await doc({ entity_type: "library", filename: "radiation-protection-regulations.pdf", title: "Radiation protection regulations (consolidated)", category: "Regulations" });
+    await doc({ entity_type: "library", filename: "application-guide.pdf", title: "Guide for applicants: authorization of radiation practices", category: "Guides" });
+
+    // Departments with their own radiation protection officer.
+    const dep = async (v: Record<string, unknown>) => insert(db, "departments", { ...v, ref_no: await nextRef(db, "DEP"), created_by: registry.id });
+    const d1 = await dep({ facility_id: f2.id, name: "Radiotherapy department", practice: "Radiotherapy", rpo_name: "Dr. Lucia Novak", rpo_email: "rpo@stbrigid.example", rpo_phone: "+974 4400 1100" });
+    await dep({ facility_id: f2.id, name: "Diagnostic radiology department", practice: "Diagnostic radiology", rpo_name: "A. Rahman", rpo_phone: "+974 4400 1120" });
+    await dep({ facility_id: f1.id, name: "Field radiography unit", practice: "Industrial radiography", rpo_name: "K. Mensah", rpo_email: "safety@northgate.example" });
+    await db.query("update sources set department_id = $1 where id = any($2)", [d1.id, [s3.id, s4.id]]);
+    await db.query("update facilities set rpo_name = contact_name, rpo_email = contact_email where contact_name is not null");
 
     // Inspections, findings and enforcement.
     const i1 = await insert(db, "inspections", { ref_no: await nextRef(db, "INS", true), facility_id: f1.id, inspection_type: "routine", status: "completed", scheduled_date: day(-60), conducted_date: day(-58), lead_inspector: insp.id, summary: "Storage and transport practice reviewed; dosimetry records checked.", created_by: insp.id });
@@ -211,20 +254,50 @@ async function main() {
       await dose(w5, year, q, 0.2);
     }
 
+    // Worker qualifications (inventory toolkit).
+    const qual = (w: { id: string }, kind: string, title: string, v: Record<string, unknown> = {}) => insert(db, "worker_qualifications", { worker_id: w.id, kind, title, created_by: dosim.id, ...v });
+    await qual(w1, "academic_degree", "Diploma in Non-Destructive Testing", { institution: "Technical College", obtained_on: "2008-06-30" });
+    await qual(w1, "training_course", "Radiation safety for industrial radiographers", { institution: "Regional Training Centre", obtained_on: day(-400), valid_until: day(-35) });
+    await qual(w1, "medical_fitness", "Medical fitness for radiation work", { institution: "Occupational Health Clinic", obtained_on: day(-200), valid_until: day(165) });
+    await qual(w2, "training_course", "Radiation safety for industrial radiographers", { institution: "Regional Training Centre", obtained_on: day(-90), valid_until: day(640) });
+    await qual(w3, "academic_degree", "MSc Medical Physics", { institution: "Capital University", obtained_on: "2006-09-15" });
+    await qual(w3, "professional_degree", "Certified Medical Physicist (Radiation Oncology)", { obtained_on: "2010-05-01" });
+    await qual(w4, "medical_fitness", "Medical fitness for radiation work", { institution: "Occupational Health Clinic", obtained_on: day(-380), valid_until: day(-15) });
+
     // Radiological events (objective 5), including the stolen logging source.
-    await insert(db, "radiological_events", {
+    const ev1 = await insert(db, "radiological_events", {
       ref_no: await nextRef(db, "EVT", true), event_type: "stolen_source", severity: "high", status: "under_investigation",
       occurred_at: day(-6), reported_at: day(-6), facility_id: f5.id, source_id: s9.id, location: "Oilfield Road, Karran (field vehicle)",
       description: "Cs-137 density logging source stolen from a parked field vehicle overnight.",
       actions_taken: "Police and Ministry of Interior notified; public warning prepared; search under way.", persons_exposed: 0,
       itdb_relevant: true, created_by: insp.id,
     });
-    await insert(db, "radiological_events", {
+    const ev2 = await insert(db, "radiological_events", {
       ref_no: await nextRef(db, "EVT", true), event_type: "overexposure", severity: "medium", status: "closed",
       occurred_at: day(-150), reported_at: day(-148), facility_id: f1.id, location: "Pipeline site 7", closed_at: day(-120),
       description: "Assistant radiographer entered the boundary during an exposure; dosimeter read 3.1 mSv.",
       actions_taken: "Retraining given; boundary procedure revised; dose recorded.", persons_exposed: 1, created_by: insp.id,
     });
+
+    await insert(db, "radiological_events", {
+      ref_no: await nextRef(db, "EVT", true), event_type: "unauthorized_access", severity: "medium", status: "closed",
+      occurred_at: day(-45), reported_at: day(-44), facility_id: f2.id, location: "Teletherapy bunker corridor", closed_at: day(-30),
+      description: "Contractor entered the controlled area of the teletherapy bunker without escort; source remained secured.",
+      actions_taken: "Access card rights reviewed; escort procedure re-briefed.", persons_exposed: 0, created_by: insp.id,
+    });
+    await insert(db, "event_workers", { event_id: ev2.id, worker_id: w2.id, dose_msv: 3.1, notes: "Entered the boundary during exposure" });
+    void ev1;
+
+    // Dashboard inbox.
+    const note = (v: Record<string, unknown>, daysAgo: number) => insert(db, "notifications", { ...v, created_at: new Date(Date.now() - daysAgo * 864e5) });
+    await note({ category: "validation", title: `${a3.ref_no} submitted for validation`, entity_type: "authorization", entity_id: a3.id, ref: a3.ref_no, created_by: lic1.id }, 18);
+    await note({ category: "validation", title: `${a4.ref_no} submitted for validation`, entity_type: "authorization", entity_id: a4.id, ref: a4.ref_no, created_by: lic2.id }, 6);
+    await note({ category: "validation", title: `${a4.ref_no} assigned to you for verification`, entity_type: "authorization", entity_id: a4.id, ref: a4.ref_no, recipient: lic1.id, created_by: lic2.id }, 6);
+    await note({ category: "update", title: `${aImp.ref_no}: approved`, entity_type: "authorization", entity_id: aImp.id, ref: aImp.ref_no, created_by: lic2.id }, 30);
+    await note({ category: "update", title: `Import authorization follow up action recorded: ${fu.ref_no}`, body: `1 item(s) under ${aImp.ref_no}.`, entity_type: "authorization", entity_id: aImp.id, ref: fu.ref_no, created_by: registry.id }, 5);
+    await note({ category: "renewal", title: `${a1.ref_no} expires in 45 days — renewal expected`, entity_type: "authorization", entity_id: a1.id, ref: a1.ref_no }, 2);
+    await note({ category: "withdrawal", title: "Old Mill Dental Practice closed — registration withdrawn", body: "Dental X-ray unit decommissioned.", entity_type: "facility", entity_id: f6.id }, 120);
+    void a5;
 
     await db.query(
       "insert into audit_log (user_id, user_email, action, entity_type, entity_ref, after) values ($1, $2, 'create', 'system', 'seed', $3)",
