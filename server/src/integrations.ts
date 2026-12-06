@@ -106,6 +106,7 @@ export interface DoseExchangeRecord {
   skin_msv?: number | null;
   lens_msv?: number | null;
   dosimetry_service?: string | null;
+  dosimeter_type?: string | null;
 }
 
 export async function ndrSend(ctx: CallContext, records: DoseExchangeRecord[]) {
@@ -124,6 +125,7 @@ export async function ndrReceive(ctx: CallContext, nationalIds: string[], year: 
       period_end: `${year}-03-31`,
       effective_msv: Number(((seeded(`${id}-${year}`)(1) % 30) / 10).toFixed(2)),
       dosimetry_service: "Other employer (via NDR)",
+      dosimeter_type: "TLD",
     }));
   await record(ctx, "ndr", "inbound", "receive_doses", { national_ids: nationalIds.length, year }, { count: records.length, records }, true);
   return { records, simulated: true };

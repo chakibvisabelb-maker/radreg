@@ -2,7 +2,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import type pg from "pg";
-import { KIND_PREFIX, type SourceKind } from "@radreg/shared";
+import { aboveInvestigation, KIND_PREFIX, type SourceKind } from "@radreg/shared";
 import { nextRef, pool, tx } from "./db";
 
 export const DEMO_PASSWORD = "radreg-demo-2026";
@@ -231,17 +231,21 @@ async function main() {
     const w3 = await wk({ national_id: "28100000103", full_name: "Lucia Novak", facility_id: f2.id, occupation: "Medical physicist", classification: "A", gender: "female", birth_date: "1981-06-20" });
     const w4 = await wk({ national_id: "29200000104", full_name: "Omar Siddiqui", facility_id: f4.id, occupation: "Nuclear medicine technologist", classification: "A", gender: "male", birth_date: "1992-01-09" });
     const w5 = await wk({ national_id: "28500000105", full_name: "Jonas Bauer", facility_id: f5.id, occupation: "Logging engineer", classification: "B", gender: "male", birth_date: "1985-08-30" });
-    const dose = (w: { id: string; facility_id: string }, y: number, q: number, effective: number, extra: Record<string, unknown> = {}) =>
-      insert(db, "dose_records", {
-        worker_id: w.id, facility_id: w.facility_id, period_start: `${y}-${String(q * 3 - 2).padStart(2, "0")}-01`,
-        period_end: `${y}-${String(q * 3).padStart(2, "0")}-${q === 1 || q === 4 ? 31 : 30}`, effective_msv: effective,
-        dosimetry_service: "National Dosimetry Laboratory", origin: "import", created_by: dosim.id, ...extra,
+    const dose = (w: { id: string; facility_id: string }, y: number, q: number, effective: number, extra: Record<string, unknown> = {}) => {
+      const period_start = `${y}-${String(q * 3 - 2).padStart(2, "0")}-01`;
+      const period_end = `${y}-${String(q * 3).padStart(2, "0")}-${q === 1 || q === 4 ? 31 : 30}`;
+      return insert(db, "dose_records", {
+        worker_id: w.id, facility_id: w.facility_id, period_start, period_end, effective_msv: effective,
+        dosimetry_service: "National Dosimetry Laboratory", dosimeter_type: "TLD", origin: "import", created_by: dosim.id,
+        above_investigation: aboveInvestigation(effective, period_start, period_end), ...extra,
       });
+    };
+    const osl = { dosimeter_type: "OSL", dosimetry_service: "Accredited commercial dosimetry service" };
     for (const y of [year - 2, year - 1]) {
       for (const q of [1, 2, 3, 4]) {
         await dose(w1, y, q, 1.6);
         await dose(w2, y, q, 0.9);
-        await dose(w3, y, q, 0.4);
+        await dose(w3, y, q, 0.4, osl);
         await dose(w4, y, q, 0.7, { skin_msv: 4.2 });
         await dose(w5, y, q, 0.2);
       }
@@ -249,7 +253,7 @@ async function main() {
     for (const q of [1, 2, 3]) {
       await dose(w1, year, q, q === 3 ? 5.1 : 2.4); // passes the investigation level this year
       await dose(w2, year, q, 1.1);
-      await dose(w3, year, q, 0.3);
+      await dose(w3, year, q, 0.3, osl);
       await dose(w4, year, q, 0.8, { skin_msv: 5.0, lens_msv: 1.2 });
       await dose(w5, year, q, 0.2);
     }

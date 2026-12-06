@@ -12,6 +12,14 @@ const LEVEL_TONE: Record<string, "green" | "amber" | "red"> = { normal: "green",
 export const DoseBadge = ({ level }: { level: string }) => <Badge tone={LEVEL_TONE[level] ?? "slate"}>{DOSE_LEVEL_LABELS[level as DoseLevel] ?? level}</Badge>;
 const msv = (n: number | null | undefined) => (n == null ? "—" : `${Number(n).toFixed(2)} mSv`);
 
+/** Active entries of a reference list, as select options (the stored value is the entry's name). */
+function useListOptions(list: string, current?: string) {
+  const { data } = useApi<any[]>(`/lookups?list=${list}`);
+  const names = (data ?? []).filter((l) => l.active).map((l) => l.name as string);
+  if (current && !names.includes(current)) names.push(current);
+  return names.map((n) => ({ value: n, label: n }));
+}
+
 export function WorkersPage() {
   const { can } = useSession();
   const nav = useNavigate();
@@ -150,12 +158,15 @@ function DoseImport({ onDone, onClose }: { onDone: () => void; onClose: () => vo
   const file = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<any[] | null>(null);
   const [service, setService] = useState("");
+  const [type, setType] = useState("");
+  const services = useListOptions("dosimetry_services");
+  const types = useListOptions("dosimeter_types");
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   return (
     <div className="space-y-4 text-sm">
       <p className="text-slate-600">
-        CSV columns: <code data-no-translate className="rounded bg-slate-100 px-1">national_id, period_start, period_end, effective_msv, skin_msv, lens_msv</code>. Dates as YYYY-MM-DD. Rows are matched to workers by national ID; duplicates are skipped.
+        CSV columns: <code data-no-translate className="rounded bg-slate-100 px-1">national_id, period_start, period_end, effective_msv, skin_msv, lens_msv</code>, and optionally <code data-no-translate className="rounded bg-slate-100 px-1">dosimeter_type</code> per row. Dates as YYYY-MM-DD. Rows are matched to workers by national ID; duplicates are skipped.
       </p>
       <input
         ref={file}
@@ -172,13 +183,19 @@ function DoseImport({ onDone, onClose }: { onDone: () => void; onClose: () => vo
         }}
       />
       {rows && <p data-no-translate>{rows.length} rows</p>}
-      <Field label="Dosimetry service">
-        <Input value={service} onChange={(e) => setService(e.target.value)} />
-      </Field>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Dosimetry service (lab)">
+          <Select value={service} onChange={(e) => setService(e.target.value)} options={services} placeholder="Select…" />
+        </Field>
+        <Field label="Dosimeter type" hint="Used when a row has no dosimeter_type.">
+          <Select value={type} onChange={(e) => setType(e.target.value)} options={types} placeholder="Select…" />
+        </Field>
+      </div>
       <ErrorBox message={error} />
       {result && (
         <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-900">
           Imported <span data-no-translate>{result.imported}</span>, skipped <span data-no-translate>{result.skipped}</span>.
+          {result.above_investigation > 0 && <div className="mt-1 font-medium text-amber-800">Workers above the investigation level: <span data-no-translate>{result.above_investigation}</span></div>}
           {result.problems.length > 0 && <ul data-no-translate className="mt-1 list-disc ps-5 text-xs text-emerald-800">{result.problems.slice(0, 20).map((p: string) => <li key={p}>{p}</li>)}</ul>}
         </div>
       )}
@@ -190,7 +207,7 @@ function DoseImport({ onDone, onClose }: { onDone: () => void; onClose: () => vo
           onClick={async () => {
             setError(null);
             try {
-              setResult(await api("/doses/import", { body: { rows, dosimetry_service: service } }));
+              setResult(await api("/doses/import", { body: { rows, dosimetry_service: service, dosimeter_type: type } }));
               onDone();
             } catch (e) {
               setError((e as Error).message);
@@ -241,11 +258,20 @@ export function WorkerDetail() {
             empty="No dose records."
             columns={[
               { header: "Period", cell: (d: any) => <span data-no-translate>{fmtDate(d.period_start)} – {fmtDate(d.period_end)}</span> },
-              { header: "Effective", cell: (d: any) => <span data-no-translate>{msv(d.effective_msv)}</span> },
+              {
+                header: "Effective",
+                cell: (d: any) => (
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span data-no-translate>{msv(d.effective_msv)}</span>
+                    {d.above_investigation && <Badge tone="amber">Above investigation level</Badge>}
+                  </span>
+                ),
+              },
               { header: "Lens", cell: (d: any) => <span data-no-translate>{msv(d.lens_msv)}</span> },
               { header: "Skin", cell: (d: any) => <span data-no-translate>{msv(d.skin_msv)}</span> },
               { header: "Source", cell: (d: any) => <Badge tone={d.origin === "ndr" ? "blue" : "slate"}>{d.origin === "ndr" ? "NDR" : d.origin === "import" ? "Import" : "Manual"}</Badge> },
-              { header: "Service", cell: (d: any) => <span data-no-translate>{d.dosimetry_service ?? "—"}</span> },
+              { header: "Dosimeter", cell: (d: any) => <span data-no-translate>{d.dosimeter_type ?? "—"}</span> },
+              { header: "Dosimetry service", cell: (d: any) => <span data-no-translate>{d.dosimetry_service ?? "—"}</span> },
             ]}
           />
         </Card>
@@ -263,8 +289,10 @@ export function WorkerDetail() {
 }
 
 function DoseForm({ workerId, onSaved, onCancel }: { workerId: string; onSaved: () => void; onCancel: () => void }) {
-  const [v, setV] = useState({ period_start: `${todayIso().slice(0, 7)}-01`, period_end: todayIso(), effective_msv: "", lens_msv: "", skin_msv: "", dosimetry_service: "" });
+  const [v, setV] = useState({ period_start: `${todayIso().slice(0, 7)}-01`, period_end: todayIso(), effective_msv: "", lens_msv: "", skin_msv: "", dosimeter_type: "", dosimetry_service: "" });
   const set = (k: string) => (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value });
+  const services = useListOptions("dosimetry_services");
+  const types = useListOptions("dosimeter_types");
   return (
     <Form onCancel={onCancel} onSubmit={async () => { await api(`/workers/${workerId}/doses`, { body: v }); onSaved(); }}>
       <Field label="Period start *"><Input type="date" required value={v.period_start} onChange={set("period_start")} /></Field>
@@ -272,7 +300,8 @@ function DoseForm({ workerId, onSaved, onCancel }: { workerId: string; onSaved: 
       <Field label="Effective dose (mSv) *"><Input type="number" step="any" min="0" required value={v.effective_msv} onChange={set("effective_msv")} /></Field>
       <Field label="Lens dose (mSv)"><Input type="number" step="any" min="0" value={v.lens_msv} onChange={set("lens_msv")} /></Field>
       <Field label="Skin dose (mSv)"><Input type="number" step="any" min="0" value={v.skin_msv} onChange={set("skin_msv")} /></Field>
-      <Field label="Dosimetry service"><Input value={v.dosimetry_service} onChange={set("dosimetry_service")} /></Field>
+      <Field label="Dosimeter type"><Select value={v.dosimeter_type} onChange={set("dosimeter_type")} options={types} placeholder="Select…" /></Field>
+      <Field label="Dosimetry service (lab)"><Select value={v.dosimetry_service} onChange={set("dosimetry_service")} options={services} placeholder="Select…" /></Field>
     </Form>
   );
 }

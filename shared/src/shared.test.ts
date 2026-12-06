@@ -9,7 +9,9 @@ import {
   effectiveStatus,
   canDerive,
   isValidOn,
+  aboveInvestigation,
   doseLevel,
+  periodInvestigationLevel,
   effectiveCategory,
   fiveYearTotal,
   inspectionIntervalMonths,
@@ -81,6 +83,12 @@ describe("devices and security", () => {
 });
 
 describe("occupational doses", () => {
+  it("pro-rates the investigation level to the monitoring period", () => {
+    expect(periodInvestigationLevel("2026-01-01", "2026-12-31")).toBeCloseTo(6, 5);
+    expect(periodInvestigationLevel("2026-01-01", "2026-03-31")).toBeCloseTo(6 * 90 / 365, 5);
+    expect(aboveInvestigation(1.6, "2026-01-01", "2026-03-31")).toBe(true);
+    expect(aboveInvestigation(1.4, "2026-01-01", "2026-03-31")).toBe(false);
+  });
   it("grades annual doses against the investigation level and limits", () => {
     expect(doseLevel({ effective: 2, skin: 0, lens: 0 })).toBe("normal");
     expect(doseLevel({ effective: 7, skin: 0, lens: 0 })).toBe("investigation");

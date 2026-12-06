@@ -190,6 +190,7 @@ export const LOOKUP_LISTS: LookupListDef[] = [
   { key: "regulatory_reference_statuses", label: "Regulatory reference statuses", section: "Regulatory systems and documents" },
   { key: "regulatory_reference_types", label: "Regulatory reference types", section: "Regulatory systems and documents" },
   { key: "authorities_and_organizations", label: "Authorities and organizations", section: "Infrastructure information" },
+  { key: "dosimetry_services", label: "Approved dosimetry services", section: "Infrastructure information" },
   { key: "districts", label: "Districts", section: "Infrastructure information" },
   { key: "partner_agencies", label: "Partner agencies", section: "Infrastructure information" },
   { key: "practice_categories", label: "Practice categories", section: "Infrastructure information" },

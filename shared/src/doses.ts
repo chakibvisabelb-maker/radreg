@@ -37,6 +37,17 @@ export const DOSE_LEVEL_LABELS: Record<DoseLevel, string> = {
   above_annual_limit: "Above annual limit",
 };
 
+/** Investigation level for one monitoring period: the annual investigation level pro-rated to the period's length. */
+export function periodInvestigationLevel(periodStart: string, periodEnd: string): number {
+  const days = Math.round((Date.parse(periodEnd) - Date.parse(periodStart)) / 86_400_000) + 1;
+  return (DOSE_LIMITS.investigationYear * Math.max(1, Math.min(days, 366))) / 365;
+}
+
+/** Whether a single dose record is above the investigation level for its period. */
+export function aboveInvestigation(effectiveMsv: number, periodStart: string, periodEnd: string): boolean {
+  return effectiveMsv > periodInvestigationLevel(periodStart, periodEnd);
+}
+
 /** Sums the five-year window ending with `year`, to check the 100 mSv / 5 years limit. */
 export function fiveYearTotal(byYear: Record<number, number>, year: number): number {
   let total = 0;
